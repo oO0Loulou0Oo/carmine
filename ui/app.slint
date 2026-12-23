@@ -8,6 +8,17 @@ export struct Card {
     installed: bool,
     dimmed: bool,
 }
+export struct QueueRow {
+    id: string,
+    title: string,
+    kind: string,
+    note: string,
+    cover: image,
+    has-cover: bool,
+    progress: float,
+    first: bool,
+    last: bool,
+}
 export struct UpdateRow {
     name: string,
     version: string,
@@ -123,6 +134,56 @@ component Check inherits Rectangle {
     Text { x: 32px; text: root.text; color: Theme.text; }
 }
 
+/// A filter: its name and value, and the list to choose from.
+component Choice inherits Rectangle {
+    in property <string> label;
+    in property <[string]> options;
+    in property <int> current;
+    in property <bool> changed-from-default: current != 0;
+    callback chosen(int);
+    height: 36px;
+    width: row.preferred-width + 24px;
+    background: ta.has-hover ? Theme.card.brighter(30%) : Theme.card;
+    border-width: scope.has-focus ? 2px : 1px;
+    border-color: scope.has-focus || changed-from-default ? white : Theme.line;
+    accessible-role: combobox;
+    accessible-label: label;
+    accessible-value: options[current];
+    accessible-action-default => { popup.show(); }
+    scope := FocusScope { key-pressed(e) => { if (e.text == Key.Return || e.text == " ") { popup.show(); return accept; } reject } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { popup.show(); } }
+    row := HorizontalLayout {
+        x: 12px; spacing: 7px;
+        width: self.preferred-width;
+        Text { text: root.label; color: Theme.muted; vertical-alignment: center; font-size: 13px; }
+        Text { text: root.options[root.current]; color: white; font-weight: 600; vertical-alignment: center; font-size: 13px; }
+        Text { text: "▾"; color: Theme.muted; vertical-alignment: center; }
+    }
+    popup := PopupWindow {
+        x: 0; y: root.height + 2px;
+        width: max(root.width, 210px);
+        height: min(root.options.length * 34px + 2px, 380px);
+        Rectangle {
+            background: Theme.panel;
+            border-width: 1px; border-color: Theme.muted;
+            ScrollView {
+                x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
+                content-width: self.width;
+                content-height: root.options.length * 34px;
+                for option[i] in root.options: Rectangle {
+                    x: 0; y: i * 34px; width: parent.width; height: 34px;
+                    background: i == root.current ? Theme.accent : item.has-hover ? Theme.line : transparent;
+                    accessible-role: list-item;
+                    accessible-label: option;
+                    accessible-action-default => { root.chosen(i); popup.close(); }
+                    Text { x: 12px; text: option; color: white; font-size: 13px; }
+                    item := TouchArea { mouse-cursor: pointer; clicked => { root.chosen(i); } }
+                }
+            }
+        }
+    }
+}
+
 component Section inherits VerticalLayout {
     in property <string> title;
     spacing: 10px;
@@ -144,7 +205,7 @@ export component MainWindow inherits Window {
     in property <[Card]> cards;
     in property <Detail> detail;
     in-out property <int> selected: -1;
-    in property <string> filter: "all";
+    in property <string> filter: "library";
     in property <string> status;
     in property <bool> busy;
     in property <bool> signed-out;
@@ -157,6 +218,18 @@ export component MainWindow inherits Window {
     in property <string> shop-section: "MostPopular";
     in property <bool> shop-more;
     in-out property <string> words;
+    in property <string> account;
+    in property <image> account-picture;
+    in property <bool> has-account-picture;
+    in property <[QueueRow]> downloads;
+    in property <int> download-count;
+    in property <[string]> genres;
+    in property <int> filter-kind;
+    in property <int> filter-state;
+    in property <int> filter-source;
+    in property <int> filter-genre;
+    in property <int> filter-sort;
+    in property <bool> filtered;
     in property <[UpdateRow]> updates;
     in property <int> update-count;
     in property <bool> checking;
@@ -171,6 +244,10 @@ export component MainWindow inherits Window {
     callback refresh;
     callback shop-list(string);
     callback shop-next;
+    callback filter-by(string, int);
+    callback queue-resume(string);
+    callback queue-cancel(string);
+    callback queue-move(string, int);
     callback check-updates;
     callback update(int);
     callback refresh-prices;
@@ -200,12 +277,32 @@ export component MainWindow inherits Window {
                 Text { text: "CARMINE"; color: white; font-size: 20px; font-weight: 800; letter-spacing: 2px; vertical-alignment: center; }
                 Rectangle { width: 10px; }
                 HorizontalLayout {
-                    for f in [{id: "all", name: "Jeux"}, {id: "installed", name: "Installés"}, {id: "apps", name: "Applications"}, {id: "other", name: "Hors wine-uwp"}, {id: "store", name: "Magasin"}, {id: "settings", name: root.update-count > 0 ? "Paramètres (" + root.update-count + ")" : "Paramètres"}]:
+                    for f in [
+                        {id: "library", name: "Bibliothèque"},
+                        {id: "downloads", name: root.download-count > 0 ? "Téléchargements (" + root.download-count + ")" : "Téléchargements"},
+                        {id: "store", name: "Magasin"},
+                        {id: "settings", name: root.update-count > 0 ? "Paramètres (" + root.update-count + ")" : "Paramètres"},
+                    ]:
                         Tab { text: f.name; active: root.filter == f.id; clicked => { root.set-filter(f.id); } }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 VerticalLayout { alignment: center; Search { edited(t) => { root.words = t; root.search(t); } } }
                 VerticalLayout { alignment: center; Action { height: 38px; text: "Actualiser"; filled: false; enabled: !root.busy; clicked => { root.refresh(); } } }
+                if root.account != "": HorizontalLayout {
+                    spacing: 10px; padding-left: 8px;
+                    accessible-role: text;
+                    accessible-label: "Compte connecté : " + root.account;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 38px; height: 38px; background: Theme.panel;
+                            border-width: 1px; border-color: white;
+                            if root.has-account-picture: Image { x: 1px; y: 1px; width: 36px; height: 36px; source: root.account-picture; image-fit: cover; }
+                            if !root.has-account-picture: Text { text: root.account.character-count > 0 ? "●" : ""; color: white; }
+                        }
+                    }
+                    Text { text: root.account; color: white; font-weight: 600; vertical-alignment: center; overflow: elide; max-width: 150px; }
+                }
             }
         }
         HorizontalLayout {
@@ -218,6 +315,60 @@ export component MainWindow inherits Window {
                         padding-left: 20px; padding-right: 20px; spacing: 10px;
                         Text { text: root.status; color: Theme.muted; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                         if root.signed-out && !root.busy: VerticalLayout { alignment: center; Action { height: 34px; text: "Se connecter"; clicked => { root.sign-in(); } } }
+                    }
+                }
+                if root.filter == "library": Rectangle {
+                    height: 56px;
+                    HorizontalLayout {
+                        padding-left: 19px; padding-right: 20px; padding-top: 14px; padding-bottom: 6px; spacing: 8px;
+                        Choice { label: "Type"; options: ["Jeux", "Applications", "Tout"]; current: root.filter-kind; chosen(i) => { root.filter-by("kind", i); } }
+                        Choice { label: "État"; options: ["Tous", "Installés", "Non installés"]; current: root.filter-state; chosen(i) => { root.filter-by("state", i); } }
+                        Choice { label: "Genre"; options: root.genres; current: root.filter-genre; chosen(i) => { root.filter-by("genre", i); } }
+                        Choice { label: "Pour"; options: ["Carmine", "Nexus Launcher", "Pas sur PC", "Tout"]; current: root.filter-source; chosen(i) => { root.filter-by("source", i); } }
+                        Choice { label: "Tri"; options: ["Nom", "Taille", "Installés d'abord"]; current: root.filter-sort; chosen(i) => { root.filter-by("sort", i); } }
+                        if root.filtered: Action { height: 36px; text: "Effacer"; filled: false; clicked => { root.filter-by("reset", 0); } }
+                        Text { text: root.cards.length + (root.cards.length > 1 ? " titres" : " titre"); color: Theme.muted; vertical-alignment: center; horizontal-alignment: right; horizontal-stretch: 1; overflow: elide; }
+                    }
+                }
+                if root.filter == "downloads": ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    content-height: list.preferred-height;
+                    list := VerticalLayout {
+                        width: min(parent.width, 940px);
+                        alignment: start;
+                        padding: 24px; spacing: 10px;
+                        Text { text: "Téléchargements"; color: white; font-size: 18px; font-weight: 700; }
+                        Text { text: root.downloads.length == 0 ? "Aucun téléchargement." : "Un seul à la fois : le suivant démarre quand le précédent se termine."; color: Theme.muted; }
+                        for d in root.downloads: Rectangle {
+                            height: 84px;
+                            background: Theme.card;
+                            if d.kind == "active": Rectangle { x: 0; y: parent.height - 4px; height: 4px; width: parent.width * clamp(d.progress, 0, 1); background: Theme.accent; }
+                            HorizontalLayout {
+                                padding-right: 14px; spacing: 14px;
+                                Rectangle {
+                                    width: 80px; background: Theme.panel; clip: true;
+                                    if d.has-cover: Image { source: d.cover; width: 100%; height: 100%; image-fit: cover; }
+                                }
+                                VerticalLayout {
+                                    alignment: center; spacing: 5px; horizontal-stretch: 1;
+                                    Text { text: d.title; color: white; font-weight: 600; overflow: elide; }
+                                    Text { text: d.note; color: d.kind == "failed" ? #ffb950 : Theme.muted; font-size: 13px; wrap: word-wrap; max-height: 36px; overflow: elide; }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        if d.kind == "queued" && !d.first: Action { height: 36px; text: "Monter"; filled: false; clicked => { root.queue-move(d.id, -1); } }
+                                        if d.kind == "queued" && !d.last: Action { height: 36px; text: "Descendre"; filled: false; clicked => { root.queue-move(d.id, 1); } }
+                                        if d.kind == "active": Action { height: 36px; text: "Pause"; filled: false; clicked => { root.pause(); } }
+                                        if d.kind == "paused": Action { height: 36px; text: "Reprendre"; clicked => { root.queue-resume(d.id); } }
+                                        if d.kind == "failed": Action { height: 36px; text: "Réessayer"; clicked => { root.queue-resume(d.id); } }
+                                        Action { height: 36px; text: d.kind == "queued" || d.kind == "failed" ? "Retirer" : "Annuler"; filled: false; clicked => { root.queue-cancel(d.id); } }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 if root.filter == "store": Rectangle {
@@ -261,7 +412,7 @@ export component MainWindow inherits Window {
                             Check { text: "Vérifier à chaque démarrage"; checked <=> root.auto-updates; toggled => { root.auto-updates-toggled(self.checked); } }
                         }
                         Section {
-                            title: "Prix";
+                            title: "Prix du Magasin";
                             Text { text: root.prices-note; color: Theme.muted; }
                             HorizontalLayout { alignment: start; Action { height: 38px; text: "Actualiser les prix"; filled: false; enabled: !root.prices-loading; clicked => { root.refresh-prices(); } } }
                             Check { text: "Actualiser les prix toutes les 15 minutes"; checked <=> root.auto-prices; toggled => { root.auto-prices-toggled(self.checked); } }
@@ -272,7 +423,7 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
-                if root.filter != "settings": area := ScrollView {
+                if root.filter == "library" || root.filter == "store": area := ScrollView {
                     vertical-stretch: 1;
                     property <int> columns: max(1, floor((self.width - 28px) / 196px));
                     property <length> cell: (self.width - 28px) / columns;
@@ -310,7 +461,7 @@ export component MainWindow inherits Window {
                         x: 19px; y: ceil(root.cards.length / area.columns) * area.cell + 22px; width: 200px;
                         text: "Voir plus"; filled: false; clicked => { root.shop-next(); }
                     }
-                    if root.cards.length == 0 && !root.busy && root.filter != "store": Text { text: "Aucun jeu ici."; color: Theme.muted; x: 20px; y: 20px; }
+                    if root.cards.length == 0 && !root.busy && root.filter != "store": Text { text: "Rien ne correspond à ces filtres."; color: Theme.muted; x: 20px; y: 20px; }
                 }
             }
             if root.selected >= 0: Rectangle {
@@ -343,9 +494,10 @@ export component MainWindow inherits Window {
                 }
             }
         }
-        if root.dl-title != "": Rectangle {
+        if root.dl-title != "" && root.filter != "downloads": Rectangle {
             height: 62px;
             background: Theme.panel;
+            TouchArea { mouse-cursor: pointer; clicked => { root.set-filter("downloads"); } }
             Rectangle { x: 0; y: 0; height: 4px; width: 100%; background: Theme.line; }
             Rectangle { x: 0; y: 0; height: 4px; width: parent.width * clamp(root.dl-progress, 0, 1); background: Theme.accent; }
             HorizontalLayout {

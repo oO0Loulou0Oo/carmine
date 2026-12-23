@@ -26,6 +26,8 @@ pub struct Product {
     pub size: u64,
     pub support: Support,
     pub art: String,
+    #[serde(default)]
+    pub genre: String,
     /// What the Store asks, if it sells the product.
     #[serde(default)]
     pub price: Option<Price>,
@@ -101,6 +103,46 @@ fn art(images: &Value) -> String {
     String::new()
 }
 
+/// The Store's category in French. One it does not know stays as it is.
+fn genre(category: &str) -> String {
+    match category {
+        "Action & adventure" => "Action et aventure",
+        "Card & board" | "Card + board" => "Cartes et plateau",
+        "Casino" => "Casino",
+        "Classics" => "Classiques",
+        "Educational" | "Education" => "Éducation",
+        "Family & kids" | "Kids & family" => "Famille et enfants",
+        "Fighting" => "Combat",
+        "Music" => "Musique",
+        "Platformer" => "Plateforme",
+        "Puzzle & trivia" => "Réflexion et quiz",
+        "Racing & flying" => "Course et vol",
+        "Role playing" => "Jeu de rôle",
+        "Shooter" => "Tir",
+        "Simulation" => "Simulation",
+        "Social" => "Social",
+        "Sports" => "Sport",
+        "Strategy" => "Stratégie",
+        "Word" => "Mots",
+        "Entertainment" => "Divertissement",
+        "Productivity" => "Productivité",
+        "Utilities & tools" => "Outils",
+        "Photo & video" => "Photo et vidéo",
+        "Books & reference" => "Livres et références",
+        "Personalization" => "Personnalisation",
+        "Shopping" => "Achats",
+        "Security" => "Sécurité",
+        "Developer tools" => "Développement",
+        "Lifestyle" => "Style de vie",
+        "Health & fitness" => "Santé et forme",
+        "News & weather" => "Actualités et météo",
+        "Travel" => "Voyage",
+        "Business" => "Entreprise",
+        "" | "Other" => "Autre",
+        other => other,
+    }.into()
+}
+
 /// The price anyone gets: not a trial's, nor one that needs a subscription.
 fn price(p: &Value) -> Option<Price> {
     let rows = p["DisplaySkuAvailabilities"].as_array()?.iter().filter(|r| r["Sku"]["SkuType"] != "trial");
@@ -154,6 +196,7 @@ pub fn product(p: &Value) -> Option<Product> {
         size,
         support: if uwp { Support::Uwp } else if gdk { Support::Gdk } else { Support::None },
         art: art(&local["Images"]),
+        genre: genre(&text(&p["Properties"]["Category"])),
         price: price(p),
     })
 }
@@ -164,6 +207,29 @@ pub fn get(url: &str, query: &[(&str, &str)], limit: u64) -> Result<Vec<u8>, Str
     let mut data = Vec::new();
     response.into_body().into_reader().take(limit + 1).read_to_end(&mut data).map_err(|e| e.to_string())?;
     if data.len() as u64 > limit { Err("réponse trop grande".into()) } else { Ok(data) }
+}
+
+/// The name and picture address in the Xbox profile service's answer.
+fn parse_profile(answer: &[u8]) -> Option<(String, String)> {
+    let v: Value = serde_json::from_slice(answer).ok()?;
+    let settings = v["profileUsers"][0]["settings"].as_array()?;
+    let value = |id: &str| settings.iter().find(|s| s["id"] == id).and_then(|s| s["value"].as_str()).unwrap_or_default().to_owned();
+    // the service still gives plain http addresses, for a host with an https twin
+    let picture = value("GameDisplayPicRaw").replacen("http://images-eds.xboxlive.com/", "https://images-eds-ssl.xboxlive.com/", 1);
+    let host = picture.strip_prefix("https://").and_then(|r| r.split('/').next()).unwrap_or_default();
+    let trusted = host.ends_with(".xboxlive.com") || host.ends_with(".microsoft.com");
+    Some((value("Gamertag"), if trusted { picture } else { String::new() })).filter(|(name, _)| !name.is_empty())
+}
+
+/// The account's name, and its picture if it could be fetched.
+pub fn profile(answer: &[u8]) -> Option<(String, Option<Vec<u8>>)> {
+    let (name, url) = parse_profile(answer)?;
+    let picture = (!url.is_empty()).then(|| {
+        // the server only knows a few sizes
+        let sized = format!("{url}{}w=208&h=208", if url.contains('?') { "&" } else { "?" });
+        get(&sized, &[], 4 << 20).ok().filter(|d| d.starts_with(b"\x89PNG") || d.starts_with(&[0xff, 0xd8]))
+    }).flatten();
+    Some((name, picture))
 }
 
 /// Describes the account's products, by title.
@@ -285,6 +351,15 @@ pub fn cover(p: &Product) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn profile_keeps_to_xbox_pictures() {
+        let answer = |url: &str| format!(r#"{{"profileUsers":[{{"settings":[{{"id":"GameDisplayPicRaw","value":"{url}"}},{{"id":"Gamertag","value":"Someone"}}]}}]}}"#);
+        assert_eq!(parse_profile(answer("http://images-eds.xboxlive.com/image?url=a").as_bytes()),
+            Some(("Someone".into(), "https://images-eds-ssl.xboxlive.com/image?url=a".into())));
+        assert_eq!(parse_profile(answer("https://example.com/x.xboxlive.com/").as_bytes()), Some(("Someone".into(), String::new())));
+        assert_eq!(parse_profile(b"{}"), None);
+    }
 
     #[test]
     fn listing_keeps_games_and_apps_once() {

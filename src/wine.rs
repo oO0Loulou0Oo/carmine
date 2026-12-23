@@ -128,6 +128,20 @@ pub fn helper(sign_in: bool) -> io::Result<Command> {
     Ok(cmd)
 }
 
+/// The Xbox profile service's answer about the signed-in account.
+pub fn profile() -> Option<Vec<u8>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    const ANSWER: &str = "profile.part";
+    let file = cache_dir().join(ANSWER);
+    let _ = fs::remove_file(&file);
+    fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&file).ok()?;
+    let done = helper(false).ok()?.arg("profile").env("XBL_CONTRACT", "2").env("XBL_OUT", ANSWER)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let answer = fs::read(&file).ok();
+    let _ = fs::remove_file(file);
+    answer.filter(|_| done.is_ok_and(|s| s.success()))
+}
+
 pub fn install(id: &str) -> Command {
     let mut cmd = Command::new(program());
     cmd.args(["install-store", id]).env("WINEDEBUG", "-all");
@@ -250,6 +264,40 @@ pub fn save_library(products: &[Product]) {
     ) {
         let _ = f.write_all(&data);
     }
+}
+
+fn private_write(file: &Path, data: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut out = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(file)?;
+    io::Write::write_all(&mut out, data)
+}
+
+/// The account shown in the header. A picture that could not be fetched keeps the one the same account had.
+pub fn save_profile(name: &str, picture: Option<&[u8]>) {
+    let (dir, old) = (cache_dir(), load_profile().0);
+    if let Some(data) = picture {
+        let _ = private_write(&dir.join("account.image"), data);
+    } else if old != name {
+        let _ = fs::remove_file(dir.join("account.image"));
+    }
+    let _ = private_write(&dir.join("account"), name.as_bytes());
+}
+pub fn load_profile() -> (String, Option<Vec<u8>>) {
+    let dir = cache_dir();
+    (fs::read_to_string(dir.join("account")).unwrap_or_default(), fs::read(dir.join("account.image")).ok())
+}
+pub fn forget_profile() {
+    for file in ["account", "account.image"] {
+        let _ = fs::remove_file(cache_dir().join(file));
+    }
+}
+
+/// Downloads still to do, so that closing Carmine does not lose them.
+pub fn load_queue() -> Vec<String> {
+    fs::read_to_string(config_dir().join("queue")).unwrap_or_default().lines().map(str::to_owned).collect()
+}
+pub fn save_queue(ids: &[String]) {
+    let _ = fs::write(config_dir().join("queue"), ids.join("\n"));
 }
 
 #[cfg(test)]

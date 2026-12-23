@@ -17,6 +17,8 @@ use store::{Next, Product, Support};
 slint::include_modules!();
 
 enum Event {
+    /// the account's name and picture
+    Profile(String, Option<Vec<u8>>),
     Library(Result<Vec<Product>, LibraryError>),
     /// the request it answers, and what it found
     Store(u64, Result<(Vec<Product>, Option<Next>), String>),
@@ -56,6 +58,22 @@ struct Download {
     after: After,
 }
 
+impl Download {
+    fn fraction(&self) -> f32 {
+        if self.total > 0 { self.done as f32 / self.total as f32 } else { 0.0 }
+    }
+    fn text(&self) -> String {
+        if self.total == 0 {
+            return if self.stage.is_empty() { "Préparation…".into() } else { self.stage.clone() };
+        }
+        let mut text = format!("{} sur {}", size_text(self.done), size_text(self.total));
+        if self.speed > 1e4 {
+            text += &format!("  ·  {}/s  ·  encore {}", size_text(self.speed as u64), time_text(self.total.saturating_sub(self.done) as f64 / self.speed));
+        }
+        text
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum After {
     Report,
@@ -88,10 +106,30 @@ struct State {
     stopping: bool,
     uninstalling: HashSet<String>,
     shop: Shop,
+    filters: Filters,
+    genres: Vec<String>,
+    saved_queue: Vec<String>,
+    /// paused, perhaps before anything was written to disk
+    paused: HashSet<String>,
     prices: Prices,
     updates: Vec<update::Status>,
     checking: usize,
     updating: Option<(update::Part, String)>,
+}
+
+/// What the library shows. The numbers are positions in the lists of the interface.
+#[derive(Default, PartialEq)]
+struct Filters {
+    /// games, apps, both
+    kind: i32,
+    /// any, installed, not installed
+    state: i32,
+    /// for Carmine, for Nexus Launcher, not for PC, any
+    source: i32,
+    /// title, size, installed first
+    sort: i32,
+    /// empty for any
+    genre: String,
 }
 
 /// How fresh the prices on show are.
@@ -173,16 +211,19 @@ impl State {
         self.products.iter().any(|o| o.id == p.id) || self.app(p).is_some()
     }
 
-    /// Asks the Store again for the price of every game Carmine knows.
+    /// Asks again for the price of every game on the Store page.
     fn refresh_prices(&mut self) {
         if self.prices.loading {
             return;
         }
         let mut ids: Vec<String> = Vec::new();
-        for p in self.products.iter().chain(&self.shop.products) {
+        for p in &self.shop.products {
             if store::is_id(&p.id) && !ids.contains(&p.id) {
                 ids.push(p.id.clone());
             }
+        }
+        if ids.is_empty() {
+            return;
         }
         self.prices.loading = true;
         let tx = self.tx.clone();
@@ -203,6 +244,10 @@ impl State {
     fn update(&mut self, index: usize) {
         let Some(part) = self.updates.get(index).filter(|u| u.available).map(|u| u.part) else { return };
         if self.updating.is_some() || self.checking > 0 {
+            return;
+        }
+        if part == update::Part::Carmine && self.active.is_some() {
+            self.updates[index].note = "Attends la fin du téléchargement en cours".into();
             return;
         }
         if part != update::Part::Carmine {
@@ -250,6 +295,7 @@ impl State {
         let minutes = self.prices.at.elapsed().as_secs() / 60;
         ui.set_prices_note(if self.prices.loading { "Actualisation des prix…".into() }
             else if !self.prices.error.is_empty() { format!("Prix non actualisés : {}", self.prices.error) }
+            else if self.shop.products.is_empty() { "Les prix se chargent à l'ouverture du Magasin".into() }
             else if minutes == 0 { "Prix actualisés à l'instant".into() }
             else { format!("Prix actualisés il y a {minutes} min") }.into());
         ui.set_prices_loading(self.prices.loading);
@@ -324,6 +370,22 @@ impl State {
         self.installed.iter().find(|a| !a.family.is_empty() && a.family == p.family)
     }
 
+    /// Shows the account last seen, until Microsoft answers again.
+    fn show_profile(&self) {
+        let ui = self.ui.unwrap();
+        let (name, picture) = wine::load_profile();
+        let picture = picture.and_then(|data| {
+            let part = wine::cache_dir().join(if data.starts_with(b"\x89PNG") { "account-picture.png" } else { "account-picture.jpg" });
+            std::fs::write(&part, data).ok()?;
+            let image = Image::load_from_path(&part).ok();
+            let _ = std::fs::remove_file(part);
+            image
+        });
+        ui.set_account(name.into());
+        ui.set_has_account_picture(picture.is_some());
+        ui.set_account_picture(picture.unwrap_or_default());
+    }
+
     fn load_library(&self) {
         let ui = self.ui.unwrap();
         if !wine::ready() {
@@ -352,7 +414,11 @@ impl State {
                 }
                 store::library(&store::owned_ids(&listing)).map_err(other)
             })();
+            let signed_in = result.is_ok();
             let _ = tx.send(Event::Library(result));
+            if let Some((name, picture)) = signed_in.then(wine::profile).flatten().and_then(|a| store::profile(&a)) {
+                let _ = tx.send(Event::Profile(name, picture));
+            }
         });
     }
 
@@ -362,7 +428,7 @@ impl State {
             if !self.products.iter().any(|p| p.family == app.family) {
                 self.products.push(Product {
                     id: format!("stage:{}", app.stage), title: app.title.clone(), publisher: String::new(), description: String::new(),
-                    game: true, family: app.family.clone(), size: 0, support: Support::Uwp, art: String::new(), price: None,
+                    game: true, family: app.family.clone(), size: 0, support: Support::Uwp, art: String::new(), genre: String::new(), price: None,
                 });
             }
         }
@@ -418,10 +484,8 @@ impl State {
             return "Dans ta bibliothèque".into();
         }
         match p.support {
-            Support::Uwp => {
-                let size = if p.size > 0 { size_text(p.size) } else { "Téléchargeable".into() };
-                p.price.as_ref().filter(|_| self.filter == "apps").map_or(size.clone(), |price| format!("{size}  ·  {}", price.text()))
-            }
+            Support::Uwp if p.size > 0 => size_text(p.size),
+            Support::Uwp => "Téléchargeable".into(),
             Support::Gdk => "Avec Nexus Launcher".into(),
             Support::None => "Pas de version PC".into(),
         }
@@ -429,20 +493,113 @@ impl State {
 
     fn shown(&self, p: &Product) -> bool {
         let q = self.query.trim().to_lowercase();
-        (q.is_empty() || p.title.to_lowercase().contains(&q)) && match self.filter.as_str() {
-            "settings" => false,
-            "installed" => self.app(p).is_some(),
-            "apps" => !p.game && p.support == Support::Uwp,
-            "other" => p.support != Support::Uwp,
-            _ => p.game && p.support == Support::Uwp,
+        let f = &self.filters;
+        let installed = self.app(p).is_some();
+        (q.is_empty() || p.title.to_lowercase().contains(&q) || p.publisher.to_lowercase().contains(&q))
+            && match f.kind { 0 => p.game, 1 => !p.game, _ => true }
+            && match f.state { 1 => installed, 2 => !installed, _ => true }
+            && match f.source {
+                0 => p.support == Support::Uwp || installed,
+                1 => p.support == Support::Gdk,
+                2 => p.support == Support::None,
+                _ => true,
+            }
+            && (f.genre.is_empty() || p.genre == f.genre)
+    }
+
+    /// The library as filtered and sorted. `products` is already in title order.
+    fn library_ids(&self) -> Vec<String> {
+        let mut shown: Vec<&Product> = self.products.iter().filter(|p| self.shown(p)).collect();
+        match self.filters.sort {
+            1 => shown.sort_by_key(|p| std::cmp::Reverse(p.size)),
+            2 => shown.sort_by_key(|p| self.app(p).is_none()),
+            _ => {}
+        }
+        shown.into_iter().map(|p| p.id.clone()).collect()
+    }
+
+    fn render_filters(&mut self) {
+        let ui = self.ui.unwrap();
+        let mut genres: Vec<String> = self.products.iter().map(|p| p.genre.clone()).filter(|g| !g.is_empty()).collect();
+        genres.sort_by_key(|g| g.to_lowercase());
+        genres.dedup();
+        if genres != self.genres || ui.get_genres().row_count() == 0 {
+            let names: Vec<slint::SharedString> = std::iter::once("Tous".into()).chain(genres.iter().map(Into::into)).collect();
+            ui.set_genres(ModelRc::new(VecModel::from(names)));
+            self.genres = genres;
+        }
+        let f = &self.filters;
+        ui.set_filter_kind(f.kind);
+        ui.set_filter_state(f.state);
+        ui.set_filter_source(f.source);
+        ui.set_filter_sort(f.sort);
+        ui.set_filter_genre(self.genres.iter().position(|g| *g == f.genre).map_or(0, |i| i as i32 + 1));
+        ui.set_filtered(*f != Filters::default());
+    }
+
+    fn set_filter(&mut self, which: &str, value: i32) {
+        let f = &mut self.filters;
+        match which {
+            "kind" => f.kind = value,
+            "state" => f.state = value,
+            "source" => f.source = value,
+            "sort" => f.sort = value,
+            "genre" => f.genre = self.genres.get((value - 1).max(0) as usize).filter(|_| value > 0).cloned().unwrap_or_default(),
+            _ => *f = Filters::default(),
+        }
+    }
+
+    /// The downloads page: the one under way, those waiting in order, then the paused and the failed ones.
+    fn render_downloads(&mut self) {
+        let ui = self.ui.unwrap();
+        let active = self.active.as_ref().map(|d| d.id.clone());
+        let busy = |p: &&Product| active.as_ref() == Some(&p.id) || self.queue.contains(&p.id) || self.app(p).is_some();
+        let paused: Vec<&Product> = self.products.iter().filter(|p| self.partial.contains(&p.family) || self.paused.contains(&p.id)).filter(|p| !busy(p)).collect();
+        let failed = self.products.iter().filter(|p| self.errors.contains_key(&p.id) && !self.partial.contains(&p.family) && !self.paused.contains(&p.id)).filter(|p| !busy(p));
+        let row = |p: &Product, kind: &str, note: String| {
+            let cover = self.covers.get(&p.id);
+            QueueRow {
+                id: p.id.as_str().into(), title: p.title.as_str().into(), kind: kind.into(), note: note.into(),
+                cover: cover.cloned().unwrap_or_default(), has_cover: cover.is_some(), progress: 0.0, first: false, last: false,
+            }
+        };
+        let mut rows = Vec::new();
+        if let Some((d, p)) = self.active.as_ref().and_then(|d| Some((d, self.product(&d.id)?))) {
+            rows.push(QueueRow { progress: d.fraction(), ..row(p, "active", d.text()) });
+        }
+        for (i, p) in self.queue.iter().enumerate().filter_map(|(i, id)| Some((i, self.product(id)?))) {
+            let size = if p.size > 0 { format!("  ·  {}", size_text(p.size)) } else { String::new() };
+            rows.push(QueueRow { first: i == 0, last: i + 1 == self.queue.len(), ..row(p, "queued", format!("N° {} dans la liste d'attente{size}", i + 1)) });
+        }
+        rows.extend(paused.into_iter().map(|p| row(p, "paused", self.errors.get(&p.id).cloned().unwrap_or("En pause".into()))));
+        rows.extend(failed.map(|p| row(p, "failed", self.errors[&p.id].clone())));
+        ui.set_download_count((self.queue.len() + self.active.is_some() as usize) as i32);
+        if ui.get_downloads().iter().ne(rows.iter().cloned()) {
+            let model = ui.get_downloads();
+            // same games: change the rows in place, so a button being pressed is not replaced
+            if model.row_count() == rows.len() && model.iter().zip(&rows).all(|(a, b)| a.id == b.id) {
+                for (i, row) in rows.into_iter().enumerate() {
+                    model.set_row_data(i, row);
+                }
+            } else {
+                ui.set_downloads(ModelRc::new(VecModel::from(rows)));
+            }
+        }
+        let left: Vec<String> = self.active.iter().filter(|d| matches!(d.after, After::Report | After::Requeue)).map(|d| d.id.clone())
+            .chain(self.queue.iter().cloned()).collect();
+        if left != self.saved_queue {
+            wine::save_queue(&left);
+            self.saved_queue = left;
         }
     }
 
     fn render(&mut self) {
         let visible: Vec<String> = if self.filter == "store" {
             self.shop.products.iter().map(|p| p.id.clone()).collect()
+        } else if self.filter == "library" {
+            self.library_ids()
         } else {
-            self.products.iter().filter(|p| self.shown(p)).map(|p| p.id.clone()).collect()
+            Vec::new()
         };
         let cards: Vec<Card> = visible.iter().filter_map(|id| self.product(id)).map(|p| {
             let cover = self.covers.get(&p.id);
@@ -466,6 +623,8 @@ impl State {
             self.cards.set_vec(cards);
         }
         self.render_settings();
+        self.render_filters();
+        self.render_downloads();
         let ui = self.ui.unwrap();
         ui.set_shop_more(self.filter == "store" && self.shop.next.is_some() && !self.shop.loading);
         let index = self.selected.as_ref().and_then(|id| self.visible.iter().position(|v| v == id));
@@ -479,18 +638,12 @@ impl State {
         match &self.active {
             Some(d) => {
                 ui.set_dl_title(self.product(&d.id).map(|p| p.title.as_str()).unwrap_or_default().into());
-                let mut text = if d.total > 0 {
-                    let mut t = format!("{} sur {}", size_text(d.done), size_text(d.total));
-                    if d.speed > 1e4 {
-                        t += &format!("  ·  {}/s  ·  encore {}", size_text(d.speed as u64), time_text(d.total.saturating_sub(d.done) as f64 / d.speed));
-                    }
-                    t
-                } else if d.stage.is_empty() { "Préparation…".into() } else { d.stage.clone() };
+                let mut text = d.text();
                 if !self.queue.is_empty() {
                     text += &format!("  ·  {} en attente", self.queue.len());
                 }
                 ui.set_dl_text(text.into());
-                ui.set_dl_progress(if d.total > 0 { d.done as f32 / d.total as f32 } else { 0.0 });
+                ui.set_dl_progress(d.fraction());
             }
             None => ui.set_dl_title("".into()),
         }
@@ -552,27 +705,40 @@ impl State {
         self.app(&self.selected_product()?).cloned()
     }
 
-    fn enqueue(&mut self) {
-        let Some(p) = self.selected_product() else { return };
+    fn enqueue(&mut self, id: &str) {
+        let Some(p) = self.product(id).cloned() else { return };
         if p.support != Support::Uwp || !self.owned(&p) || self.app(&p).is_some() || self.queue.contains(&p.id) || self.active.as_ref().is_some_and(|d| d.id == p.id) {
             return;
         }
         self.errors.remove(&p.id);
         // what is already unpacked of a paused download is not counted again
-        if !self.partial.contains(&p.family) && wine::free_space() < p.size {
-            self.errors.insert(p.id.clone(), format!("Pas assez de place : il faut {}, il reste {}.", size_text(p.size), size_text(wine::free_space())));
+        let ahead: u64 = self.queue.iter().filter_map(|id| self.product(id)).map(|p| p.size).sum::<u64>()
+            + self.active.as_ref().map_or(0, |d| d.total.saturating_sub(d.done));
+        let free = wine::free_space().saturating_sub(ahead);
+        if !self.partial.contains(&p.family) && free < p.size {
+            self.errors.insert(p.id.clone(), format!("Pas assez de place : il faut {}, il restera {}.", size_text(p.size), size_text(free)));
             return;
         }
         self.queue.push_back(p.id);
         self.next_download();
     }
 
+    fn move_in_queue(&mut self, id: &str, by: i32) {
+        let Some(from) = self.queue.iter().position(|q| q == id) else { return };
+        let to = from as i32 + by;
+        if (0..self.queue.len() as i32).contains(&to) {
+            self.queue.swap(from, to as usize);
+        }
+    }
+
+    /// Starts the first download that waits. The only place that starts one: never two at once, nor beside an update.
     fn next_download(&mut self) {
         // stopping a game ends every Wine program, a download included
-        if self.active.is_some() || self.stopping || self.wine_locked() {
+        if self.active.is_some() || self.stopping || self.updating.is_some() {
             return;
         }
         let Some(id) = self.queue.pop_front() else { return };
+        self.paused.remove(&id);
         wine::save_settings();
         let mut cmd = wine::install(&id);
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -612,8 +778,10 @@ impl State {
         }
     }
 
-    fn cancel(&mut self) {
-        let Some(p) = self.selected_product() else { return };
+    fn cancel(&mut self, id: &str) {
+        let Some(p) = self.product(id).cloned() else { return };
+        self.errors.remove(id);
+        self.paused.remove(id);
         self.queue.retain(|id| *id != p.id);
         if self.active.as_ref().is_some_and(|d| d.id == p.id) {
             self.end_download(After::Cancel);
@@ -670,7 +838,7 @@ impl State {
                 After::Report => {
                     self.errors.insert(p.id, failure_text(&d.last));
                 }
-                After::Pause => {}
+                After::Pause => { self.paused.insert(p.id); }
                 After::Cancel => self.discard(&p),
                 After::Requeue => self.queue.push_front(p.id),
             }
@@ -736,11 +904,13 @@ impl State {
     fn event(&mut self, event: Event) {
         let ui = self.ui.unwrap();
         match event {
+            Event::Profile(name, picture) => {
+                wine::save_profile(&name, picture.as_deref());
+                self.show_profile();
+            }
             Event::Library(Ok(products)) => {
                 wine::save_library(&products);
                 self.products = products;
-                self.prices.at = Instant::now();
-                self.prices.error.clear();
                 self.add_installed();
                 self.fetch_covers();
                 ui.set_busy(false);
@@ -751,6 +921,8 @@ impl State {
                 match e {
                     LibraryError::SignedOut => {
                         ui.set_signed_out(true);
+                        wine::forget_profile();
+                        self.show_profile();
                         ui.set_status("Connecte ton compte Microsoft pour voir tes jeux.".into());
                     }
                     LibraryError::Other(e) => ui.set_status(format!("Bibliothèque non actualisée : {e}").into()),
@@ -763,6 +935,10 @@ impl State {
                 match result {
                     Ok((products, next)) => {
                         let new: Vec<Product> = products.into_iter().filter(|p| !self.shop.products.iter().any(|o| o.id == p.id)).collect();
+                        if self.shop.products.is_empty() {
+                            self.prices.at = Instant::now();
+                            self.prices.error.clear();
+                        }
                         self.shop.products.extend(new);
                         self.shop.next = next;
                         self.fetch_covers();
@@ -778,7 +954,7 @@ impl State {
                 // after a failure too, the next automatic try waits its turn
                 self.prices = Prices { at: Instant::now(), loading: false, error: result.as_ref().err().cloned().unwrap_or_default() };
                 for new in result.into_iter().flatten() {
-                    for p in self.products.iter_mut().chain(&mut self.shop.products).filter(|p| p.id == new.id) {
+                    for p in self.shop.products.iter_mut().filter(|p| p.id == new.id) {
                         p.price = new.price.clone();
                     }
                 }
@@ -870,10 +1046,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_fps(fps_file.exists());
     let state = Rc::new(RefCell::new(State {
         ui: ui.as_weak(), tx, products: wine::load_library(), covers: HashMap::new(), wanted_covers: HashSet::new(), visible: Vec::new(),
-        cards, selected: None, filter: "all".into(), query: String::new(), installed: Vec::new(), partial: HashSet::new(),
+        cards, selected: None, filter: "library".into(), query: String::new(), installed: Vec::new(), partial: HashSet::new(),
         running: HashSet::new(), starting: HashMap::new(), games: Vec::new(), queue: VecDeque::new(), active: None, serial: 0,
         errors: HashMap::new(), stopping: false, uninstalling: HashSet::new(),
         shop: Shop { products: Vec::new(), list: "MostPopular".into(), next: None, request: 0, loading: false, typed: None, buying: false, awaited: None },
+        filters: Filters::default(), genres: Vec::new(), saved_queue: Vec::new(), paused: HashSet::new(),
         prices: Prices { at: Instant::now(), loading: false, error: String::new() }, updates: Vec::new(), checking: 0, updating: None,
     }));
     {
@@ -881,7 +1058,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         s.scan();
         s.add_installed();
         s.fetch_covers();
+        s.show_profile();
         s.load_library();
+        for id in wine::load_queue() {
+            s.enqueue(&id);
+        }
         ui.set_auto_updates(setting("update-check"));
         ui.set_auto_prices(setting("price-refresh"));
         if ui.get_auto_updates() {
@@ -916,9 +1097,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     on!(on_buy_here, |s| s.buy());
     on!(on_refresh, |s| s.load_library());
     on!(on_sign_in, |s| s.sign_in());
-    on!(on_install, |s| s.enqueue());
+    on!(on_install, |s| if let Some(id) = s.selected.clone() { s.enqueue(&id) });
+    on!(on_queue_resume, |s, id| s.enqueue(&id));
+    on!(on_queue_cancel, |s, id| s.cancel(&id));
+    on!(on_queue_move, |s, id, by| s.move_in_queue(&id, by));
+    on!(on_filter_by, |s, which, value| s.set_filter(&which, value));
     on!(on_pause, |s| s.end_download(After::Pause));
-    on!(on_cancel, |s| s.cancel());
+    on!(on_cancel, |s| if let Some(id) = s.selected.clone() { s.cancel(&id) });
     on!(on_play, |s| s.play());
     on!(on_stop, |s| s.stop());
     on!(on_ask_uninstall, |s| if let Some(p) = s.selected_product() {

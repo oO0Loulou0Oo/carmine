@@ -1,33 +1,50 @@
 # Carmine
 
-La bibliothèque UWP d'un compte Microsoft sous Linux : jaquettes, téléchargement, lancement, désinstallation.
-Tout passe par la commande `wine-uwp` ([designgears/wine-uwp](https://github.com/designgears/wine-uwp)), déjà configurée.
+The UWP library of a Microsoft account on Linux: covers, download, launch and uninstall.
+Everything goes through the `wine-uwp` command ([designgears/wine-uwp](https://github.com/designgears/wine-uwp)), already set up.
 
-    ./build-appimage.sh   # dist/Carmine-x86_64.AppImage (docker et curl)
-    ./install.sh          # la copie dans ~/Applications et l'ajoute au menu
-    cargo test            # cargo, clang, lld et llvm sont nécessaires
+    ./build-appimage.sh   # dist/Carmine-x86_64.AppImage (needs docker and curl)
+    ./install.sh          # copies it to ~/Applications and adds it to the menu
+    cargo test            # needs cargo, clang, lld and llvm
 
-L'AppImage ne contient pas wine-uwp : il doit déjà être installé. Elle demande glibc 2.35 ou plus récent
+The AppImage does not contain wine-uwp, which must already be installed. It needs glibc 2.35 or newer
 (Debian 12, Ubuntu 22.04).
 
-- **Bibliothèque** : `src/helper.c` interroge le compte enregistré par wine-uwp (`winexboxauth.dll`), puis le catalogue
-  public du Microsoft Store décrit les produits. Cache : `~/.cache/carmine`.
-- **Plus de 100 achats** : wine-uwp ne lit que la première page. `patches/winexboxauth-library-paging.patch` lit tout.
-- **Magasin** : listes et recherche publiques du Microsoft Store. Les rayons ne montrent que les jeux UWP pour PC. Un jeu
-  s'obtient ou s'achète sur sa page xbox.com, dans le navigateur ; si xbox.com ne le connaît
-  pas, c'est le panier de microsoft.com qui s'ouvre.
-  Seuls les jeux de la bibliothèque du compte se téléchargent.
-- **Paramètres** : mises à jour de Carmine, de wine-uwp et de DXVK/vkd3d-proton, vérifiées par empreinte, et actualisation
-  des prix. L'ancien wine-uwp (`wine-uwp.previous`) et l'ancien préfixe (`prefix.before-update`) sont gardés, et remis
-  si le nouveau ne fonctionne pas. Tant que le dépôt de Carmine est privé, ses mises à jour passent par `gh`.
-- **Filtres** : type (jeux par défaut), état, genre, moteur et tri, dans un seul onglet Bibliothèque.
-- **Téléchargements** : toujours un à la fois, dans une liste d'attente qu'on peut réordonner et qui reprend au prochain
-  démarrage. La pause arrête wine-uwp, qui reprend ensuite aux fichiers déjà complets.
-- **Réglages par jeu** : le `local.env` de chaque jeu est copié dans `~/.config/carmine/games` et remis après une
-  réinstallation. Gears of War 4 reçoit d'office ceux dont il a besoin.
-- Les jeux MSIXVC sont affichés, mais Carmine ne les installe pas : wine-uwp ne lance que les applis UWP.
-- L'interface est en anglais, ou en français au choix dans les paramètres (`src/lang.rs`).
-- `WINE_UWP` (commande) et `WINE_UWP_DATA` (données) changent les emplacements par défaut.
+- **Library**: `src/helper.c` asks the account saved by wine-uwp (`winexboxauth.dll`), then the Microsoft Store's public
+  catalogue describes the products. Cache: `~/.cache/carmine`.
+- **More than 100 purchases**: wine-uwp only reads the first page. `patches/winexboxauth-library-paging.patch` reads them all.
+- **Store**: the Microsoft Store's public lists and search. The lists only show UWP games for PC. A game is claimed or
+  bought on its xbox.com page, in the browser; if xbox.com does not know it, the microsoft.com cart opens instead.
+  Only games in the account's library can be downloaded.
+- **Settings**: updates for Carmine, wine-uwp and DXVK/vkd3d-proton, and fresh prices. Carmine and wine-uwp downloads are
+  checked against their published hash. The previous wine-uwp (`wine-uwp.previous`) and prefix (`prefix.before-update`)
+  are kept, and put back if the new one does not work. While Carmine's repository is private, its updates go through `gh`.
+- **Filters**: type (games by default), status, genre, compatibility and sorting, in a single Library tab.
+- **Downloads**: always one at a time, from a waiting list that can be reordered and goes on at the next start. Pausing
+  stops wine-uwp, which later resumes from the files already complete.
+- **Per-game settings**: each game's `local.env` is copied to `~/.config/carmine/games` and put back after a
+  reinstallation. Gears of War 4 gets the ones it needs automatically.
+- **Formats**: UWP packages only (`appx`, `eappx`, `msix`, `emsix` and their bundles). MSIXVC games are listed as not
+  compatible, and hidden by default.
+- The interface is in English, or in French from the settings (`src/lang.rs`).
+- `WINE_UWP` (command) and `WINE_UWP_DATA` (data) change the default locations.
 
-Projet indépendant, sans lien avec Microsoft ni Xbox. Interface faite avec [Slint](https://slint.dev).
-Icônes : [Papicons](https://github.com/PapillonApp/papicons), licence MIT (`ui/icons/LICENSE`).
+## Repositories used
+
+| Repository | Used for |
+|---|---|
+| [designgears/wine-uwp](https://github.com/designgears/wine-uwp) | Signs in, downloads, installs and runs the apps; `patches/` holds a change to it |
+| [doitsujin/dxvk](https://github.com/doitsujin/dxvk) | Direct3D 11, installed by wine-uwp's script |
+| [HansKristian-Work/vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton) | Direct3D 12, installed by wine-uwp's script |
+| [ValveSoftware/Proton](https://github.com/ValveSoftware/Proton) | Source of those two libraries when Proton Experimental is installed |
+| [slint-ui/slint](https://github.com/slint-ui/slint) | Interface |
+| [algesten/ureq](https://github.com/algesten/ureq) | HTTP requests |
+| [serde-rs/serde](https://github.com/serde-rs/serde), [serde-rs/json](https://github.com/serde-rs/json) | JSON data |
+| [rust-lang/libc](https://github.com/rust-lang/libc) | System calls |
+| [PapillonApp/papicons](https://github.com/PapillonApp/papicons) | Icons, MIT licence (`ui/icons/LICENSE`) |
+| [AppImage/appimagetool](https://github.com/AppImage/appimagetool), [AppImage/type2-runtime](https://github.com/AppImage/type2-runtime) | Building the AppImage |
+| [domsvoboda/nexus-launcher](https://github.com/domsvoboda/nexus-launcher) | Reference for how purchases open in the browser; Carmine contains none of its code and never contacts it |
+
+The other Rust libraries, pulled in by these, are listed in `Cargo.lock`.
+
+Independent project, not affiliated with Microsoft or Xbox.

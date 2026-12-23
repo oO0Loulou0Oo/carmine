@@ -9,7 +9,7 @@ fn run(cmd: &mut Command) {
 /// The small Windows program that asks winexboxauth for the account's items.
 fn build_helper(out: &Path) {
     let (def, lib, obj, exe) = (out.join("kernel32.def"), out.join("kernel32.lib"), out.join("helper.o"), out.join("helper.exe"));
-    std::fs::write(&def, "LIBRARY kernel32.dll\nEXPORTS\nLoadLibraryA\nGetProcAddress\nGetCommandLineA\nExitProcess\n").unwrap();
+    std::fs::write(&def, "LIBRARY kernel32.dll\nEXPORTS\nLoadLibraryA\nGetProcAddress\nGetCommandLineA\nExitProcess\nCreateFileW\nReadFile\nWriteFile\nCloseHandle\nGetEnvironmentVariableW\nMoveFileExW\n").unwrap();
     let flag = |name: &str, p: &Path| format!("/{name}:{}", p.display());
     run(Command::new("llvm-dlltool").args(["-m", "i386:x86-64", "-d"]).arg(&def).arg("-l").arg(&lib));
     run(Command::new("clang")

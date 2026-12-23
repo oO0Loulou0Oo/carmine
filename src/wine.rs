@@ -16,7 +16,7 @@ const GEARS4_ENV: &str = "WINE_UWP_DXVK_COREWINDOW=1\nWINEDLLOVERRIDES+=d3d11,d3
 fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }
-fn xdg(var: &str, default: &str) -> PathBuf {
+pub fn xdg(var: &str, default: &str) -> PathBuf {
     std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(default))
 }
 pub fn cache_dir() -> PathBuf {
@@ -261,7 +261,7 @@ pub fn save_library(products: &[Product]) {
     }
 }
 
-fn private_write(file: &Path, data: &[u8]) -> io::Result<()> {
+pub fn private_write(file: &Path, data: &[u8]) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let mut out = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(file)?;
     io::Write::write_all(&mut out, data)

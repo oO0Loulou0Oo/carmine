@@ -1,4 +1,5 @@
 //! Carmine: the UWP games and apps of a Microsoft account, downloaded and played through wine-uwp.
+mod accounts;
 mod lang;
 mod setup;
 mod store;
@@ -14,6 +15,7 @@ use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 use store::{Next, Product, Support};
@@ -22,7 +24,12 @@ slint::include_modules!();
 
 enum Event {
     /// the account's name and picture
-    Profile(String, Option<Vec<u8>>),
+    /// none: Xbox did not answer
+    Profile(Option<store::Profile>),
+    /// the account in use was replaced (its id), or nobody is signed in any more
+    Account(Result<Option<String>, String>),
+    /// ready for another account; the one to come back to if it does not sign in
+    RoomMade(Option<String>),
     Library(Result<Vec<Product>, LibraryError>),
     /// the request it answers, and what it found
     Store(u64, Result<(Vec<Product>, Option<Next>), String>),
@@ -117,6 +124,13 @@ struct State {
     prices: Prices,
     updates: Vec<update::Status>,
     checking: usize,
+    /// Xbox is being asked who is signed in
+    identifying: bool,
+    /// the account in use is being replaced
+    switching: bool,
+    /// adding an account: the one before
+    account_before: Option<String>,
+    sign_in_process: Arc<Mutex<Option<Child>>>,
     /// wine-uwp is being installed for the first time
     setting_up: bool,
     /// why wine-uwp could not be installed
@@ -193,6 +207,21 @@ fn stage_text(stage: &str) -> String {
         }
     }
     stage.to_owned()
+}
+
+/// The code in wine-uwp's "2. Enter the code  ABCD1234".
+fn sign_in_code(line: &str) -> Option<String> {
+    let code = line.split_once("Enter the code")?.1.trim();
+    (!code.is_empty() && code.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| code.to_owned())
+}
+
+/// Slint reads pictures from files only.
+fn picture_of(data: Vec<u8>) -> Option<Image> {
+    let part = wine::cache_dir().join(if data.starts_with(b"\x89PNG") { "account-picture.png" } else { "account-picture.jpg" });
+    std::fs::write(&part, data).ok()?;
+    let image = Image::load_from_path(&part).ok();
+    let _ = std::fs::remove_file(part);
+    image
 }
 
 fn open_browser(url: &str) -> bool {
@@ -295,8 +324,7 @@ impl State {
         }
         if part != update::Part::Carmine {
             self.scan();
-            if !self.running.is_empty() || !self.starting.is_empty() || self.active.is_some() || self.stopping
-                || !self.uninstalling.is_empty() || self.ui.unwrap().get_busy() {
+            if self.wine_used() || self.switching || self.identifying {
                 self.updates[index].note = tr("Close the games and wait for the downloads to end first", "Ferme d'abord les jeux et attends la fin des téléchargements").into();
                 return;
             }
@@ -310,8 +338,14 @@ impl State {
     }
 
     /// wine-uwp is being replaced: nothing may use it meanwhile.
+    /// A game or a task needs Wine to stay as it is.
+    fn wine_used(&self) -> bool {
+        !self.running.is_empty() || !self.starting.is_empty() || self.active.is_some() || self.stopping
+            || !self.uninstalling.is_empty() || self.ui.unwrap().get_busy()
+    }
+
     fn wine_locked(&self) -> bool {
-        self.updating.as_ref().is_some_and(|(part, _)| *part != update::Part::Carmine)
+        self.switching || self.updating.as_ref().is_some_and(|(part, _)| *part != update::Part::Carmine)
     }
 
     fn render_settings(&self) {
@@ -401,19 +435,76 @@ impl State {
     fn show_profile(&self) {
         let ui = self.ui.unwrap();
         let (name, picture) = wine::load_profile();
-        let picture = picture.and_then(|data| {
-            let part = wine::cache_dir().join(if data.starts_with(b"\x89PNG") { "account-picture.png" } else { "account-picture.jpg" });
-            std::fs::write(&part, data).ok()?;
-            let image = Image::load_from_path(&part).ok();
-            let _ = std::fs::remove_file(part);
-            image
-        });
+        let picture = picture.and_then(picture_of);
         ui.set_account(name.into());
         ui.set_has_account_picture(picture.is_some());
         ui.set_account_picture(picture.unwrap_or_default());
+        let current = accounts::current();
+        let rows: Vec<AccountRow> = accounts::list().into_iter().map(|a| {
+            let picture = a.picture.and_then(picture_of);
+            AccountRow { current: current.as_ref() == Some(&a.id), id: a.id.into(), name: a.name.into(), has_picture: picture.is_some(), picture: picture.unwrap_or_default() }
+        }).collect();
+        ui.set_accounts(ModelRc::new(VecModel::from(rows)));
     }
 
-    fn load_library(&self) {
+    /// Before the account in use is replaced: no game, download or update may be using it.
+    fn begin_switch(&mut self) -> bool {
+        self.scan();
+        if self.wine_used() || self.wine_locked() || self.updating.is_some() || self.identifying || !wine::ready() {
+            self.ui.unwrap().set_status(tr("Close the games and wait for the current task to end before changing account.", "Ferme les jeux et attends la fin de la tâche en cours avant de changer de compte.").into());
+            return false;
+        }
+        self.switching = true;
+        self.ui.unwrap().set_busy(true);
+        true
+    }
+    fn switch_account(&mut self, id: String) {
+        if accounts::current().as_ref() == Some(&id) || !self.begin_switch() {
+            return;
+        }
+        let ui = self.ui.unwrap();
+        ui.set_status(tr("Changing account…", "Changement de compte…").into());
+        let (tx, signed_out) = (self.tx.clone(), ui.get_signed_out());
+        std::thread::spawn(move || { let _ = tx.send(Event::Account(accounts::switch(&id, signed_out).map(|_| Some(id)))); });
+    }
+    fn add_account(&mut self) {
+        if !self.begin_switch() {
+            return;
+        }
+        let ui = self.ui.unwrap();
+        ui.set_status(tr("Connecting to Microsoft…", "Connexion à Microsoft…").into());
+        let (tx, signed_out) = (self.tx.clone(), ui.get_signed_out());
+        std::thread::spawn(move || {
+            let _ = tx.send(match accounts::make_room(signed_out) {
+                Ok(before) => Event::RoomMade(before),
+                Err(e) => Event::Account(Err(e)),
+            });
+        });
+    }
+    fn sign_out(&mut self) {
+        if !self.begin_switch() {
+            return;
+        }
+        self.ui.unwrap().set_status(tr("Signing out…", "Déconnexion…").into());
+        let tx = self.tx.clone();
+        std::thread::spawn(move || { let _ = tx.send(Event::Account(accounts::sign_out().map(|_| None))); });
+    }
+
+    /// The library shown is another account's.
+    fn forget_library(&mut self) {
+        self.set_library(Some(Vec::new()));
+        self.fetch_covers();
+        self.errors.clear();
+        self.selected = None;
+        let saved = accounts::current().and_then(|id| accounts::list().into_iter().find(|a| a.id == id));
+        wine::forget_profile();
+        if let Some(a) = saved {
+            wine::save_profile(&a.name, a.picture.as_deref());
+        }
+        self.show_profile();
+    }
+
+    fn load_library(&mut self) {
         let ui = self.ui.unwrap();
         if !wine::ready() {
             ui.set_status("".into()); // the library says so itself
@@ -423,6 +514,7 @@ impl State {
             return;
         }
         ui.set_busy(true);
+        self.identifying = true;
         ui.set_signed_out(false);
         ui.set_status(tr("Reading your Microsoft library…", "Lecture de ta bibliothèque Microsoft…").into());
         let tx = self.tx.clone();
@@ -443,22 +535,36 @@ impl State {
             })();
             let signed_in = result.is_ok();
             let _ = tx.send(Event::Library(result));
-            if let Some((name, picture)) = signed_in.then(wine::profile).flatten().and_then(|a| store::profile(&a)) {
-                let _ = tx.send(Event::Profile(name, picture));
-            }
+            let _ = tx.send(Event::Profile(signed_in.then(accounts::identify).flatten()));
         });
     }
 
     /// Games found on disk but not in the account's list (another account, or offline) stay playable.
     fn add_installed(&mut self) {
+        self.set_library(None);
+    }
+    /// Another list of owned products. The installed games that are not in it keep what the old list said of them.
+    fn set_library(&mut self, products: Option<Vec<Product>>) {
+        let old = match products {
+            Some(new) => std::mem::replace(&mut self.products, new),
+            None => Vec::new(),
+        };
+        let installed = &self.installed;
+        self.products.retain(|p| !p.id.starts_with("stage:") || installed.iter().any(|a| a.family == p.family));
         for app in &self.installed {
-            if !self.products.iter().any(|p| p.family == app.family) {
-                self.products.push(Product {
-                    id: format!("stage:{}", app.stage), title: app.title.clone(), publisher: String::new(), description: String::new(),
-                    game: true, family: app.family.clone(), size: 0, support: Support::Uwp, art: String::new(), genre: String::new(), price: None,
-                });
+            if self.products.iter().any(|p| p.family == app.family) {
+                continue;
             }
+            let id = format!("stage:{}", app.stage);
+            self.products.push(match old.iter().find(|p| p.family == app.family) {
+                Some(known) => Product { id, price: None, ..known.clone() },
+                None => Product {
+                    id, title: app.title.clone(), publisher: String::new(), description: String::new(),
+                    game: true, family: app.family.clone(), size: 0, support: Support::Uwp, art: String::new(), genre: String::new(), price: None,
+                },
+            });
         }
+        wine::save_library(&self.products);
     }
 
     fn fetch_covers(&mut self) {
@@ -760,7 +866,7 @@ impl State {
     /// Starts the first download that waits. The only place that starts one: never two at once, nor beside an update.
     fn next_download(&mut self) {
         // stopping a game ends every Wine program, a download included
-        if self.active.is_some() || self.stopping || self.updating.is_some() {
+        if self.active.is_some() || self.stopping || self.switching || self.updating.is_some() {
             return;
         }
         let Some(id) = self.queue.pop_front() else { return };
@@ -907,37 +1013,86 @@ impl State {
         });
     }
 
-    fn sign_in(&self) {
-        if self.wine_locked() {
+    fn sign_in(&mut self) {
+        if self.wine_locked() || self.identifying || self.ui.unwrap().get_busy() {
             return;
         }
+        self.start_sign_in();
+    }
+    fn start_sign_in(&mut self) {
         let ui = self.ui.unwrap();
         ui.set_busy(true);
+        ui.set_sign_in_code("".into());
+        ui.set_signing_in(true);
         ui.set_status(tr("Connecting to Microsoft…", "Connexion à Microsoft…").into());
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            let ok = (|| {
-                let mut child = wine::helper(true).ok()?.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-                for line in BufReader::new(child.stdout.take()?).lines().map_while(Result::ok) {
-                    let _ = tx.send(Event::SignInLine(line));
-                }
-                Some(child.wait().ok()?.success())
-            })();
-            let _ = tx.send(Event::SignedIn(ok == Some(true)));
+        let spawned = wine::helper(true).and_then(|mut c| c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn());
+        let mut child = match spawned {
+            Ok(child) => child,
+            Err(e) => {
+                eprintln!("sign-in: {e}");
+                let _ = self.tx.send(Event::SignedIn(false));
+                return;
+            }
+        };
+        let (tx, out) = (self.tx.clone(), child.stdout.take());
+        *self.sign_in_process.lock().unwrap() = Some(child);
+        if let Some(out) = out {
+            let tx = tx.clone();
+            std::thread::spawn(move || for line in BufReader::new(out).lines().map_while(Result::ok) {
+                let _ = tx.send(Event::SignInLine(line));
+            });
+        }
+        // the browser may keep the pipe open: only the program's end counts
+        let process = self.sign_in_process.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(200));
+            let mut process = process.lock().unwrap();
+            let ended = process.as_mut().map(|c| c.try_wait());
+            if !matches!(ended, Some(Ok(None))) {
+                *process = None;
+                let _ = tx.send(Event::SignedIn(matches!(ended, Some(Ok(Some(s))) if s.success())));
+                return;
+            }
         });
+    }
+    fn cancel_sign_in(&self) {
+        if let Some(child) = self.sign_in_process.lock().unwrap().as_mut() {
+            let _ = child.kill();
+        }
     }
 
     fn event(&mut self, event: Event) {
         let ui = self.ui.unwrap();
         match event {
-            Event::Profile(name, picture) => {
-                wine::save_profile(&name, picture.as_deref());
-                self.show_profile();
+            Event::Profile(profile) => {
+                self.identifying = false;
+                if let Some(p) = profile {
+                    wine::save_profile(&p.name, p.picture.as_deref());
+                    self.show_profile();
+                }
+            }
+            Event::Account(result) => {
+                self.switching = false;
+                ui.set_busy(false);
+                match result {
+                    Ok(Some(_)) => {
+                        self.forget_library();
+                        self.load_library();
+                    }
+                    Ok(None) => {
+                        self.forget_library();
+                        ui.set_signed_out(true);
+                        ui.set_status(tr("Signed out. The installed games stay on this PC.", "Déconnecté. Les jeux installés restent sur ce PC.").into());
+                    }
+                    Err(e) => ui.set_status(trf!("Account not changed: {e}", "Compte non changé : {e}").into()),
+                }
+            }
+            Event::RoomMade(before) => {
+                self.account_before = before;
+                self.start_sign_in();
             }
             Event::Library(Ok(products)) => {
-                wine::save_library(&products);
-                self.products = products;
-                self.add_installed();
+                self.set_library(Some(products));
                 self.fetch_covers();
                 ui.set_busy(false);
                 ui.set_status("".into());
@@ -1027,12 +1182,30 @@ impl State {
             },
             Event::Line(serial, line) => if self.active.as_ref().is_some_and(|d| d.serial == serial) { self.line(&line) },
             Event::DownloadEnded(serial) => if self.active.as_ref().is_some_and(|d| d.serial == serial) { self.download_ended() },
-            Event::SignInLine(line) => if !line.trim().is_empty() { ui.set_status(line.trim().into()) },
-            Event::SignedIn(true) => self.load_library(),
-            Event::SignedIn(false) => {
+            Event::SignInLine(line) => if let Some(code) = sign_in_code(&line) {
+                ui.set_sign_in_code(code.into());
+                ui.set_status(tr("Waiting for your sign-in in the browser…", "En attente de ta connexion dans le navigateur…").into());
+            },
+            Event::SignedIn(ok) => {
+                ui.set_signing_in(false);
+                let before = self.account_before.take();
+                let adding = std::mem::take(&mut self.switching);
+                if let (false, Some(id)) = (ok, before) {
+                    // back to the account there was
+                    self.switching = true;
+                    let tx = self.tx.clone();
+                    std::thread::spawn(move || { let _ = tx.send(Event::Account(accounts::restore(&id).map(|_| Some(id)))); });
+                    return;
+                }
                 ui.set_busy(false);
-                ui.set_signed_out(true);
-                ui.set_status(tr("The sign-in did not complete.", "La connexion n'a pas abouti.").into());
+                if ok {
+                    accounts::added();
+                    if adding { self.forget_library() }
+                    self.load_library();
+                } else {
+                    ui.set_signed_out(true);
+                    ui.set_status(tr("The sign-in did not complete.", "La connexion n'a pas abouti.").into());
+                }
             }
             Event::Stopped(ok) => {
                 self.stopping = false;
@@ -1078,13 +1251,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         errors: HashMap::new(), stopping: false, uninstalling: HashSet::new(),
         shop: Shop { products: Vec::new(), list: "MostPopular".into(), next: None, request: 0, loading: false, typed: None, awaited: None },
         filters: Filters::default(), genres: Vec::new(), saved_queue: Vec::new(), paused: HashSet::new(),
-        prices: Prices { at: Instant::now(), loading: false, error: String::new() }, updates: Vec::new(), checking: 0, setting_up: false, setup_error: String::new(), updating: None,
+        prices: Prices { at: Instant::now(), loading: false, error: String::new() }, updates: Vec::new(), checking: 0, identifying: false, switching: false, account_before: None, sign_in_process: Arc::default(), setting_up: false, setup_error: String::new(), updating: None,
     }));
     {
         let mut s = state.borrow_mut();
         s.scan();
         s.add_installed();
         s.fetch_covers();
+        if let Err(e) = accounts::recover() { eprintln!("account not restored: {e}") }
         s.show_profile();
         s.load_library();
         for id in wine::load_queue() {
@@ -1123,6 +1297,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     on!(on_buy, |s| s.buy_in_browser());
     on!(on_refresh, |s| s.load_library());
     on!(on_sign_in, |s| s.sign_in());
+    on!(on_cancel_sign_in, |s| s.cancel_sign_in());
+    on!(on_switch_account, |s, id| s.switch_account(id.to_string()));
+    on!(on_add_account, |s| s.add_account());
+    on!(on_sign_out, |s| s.sign_out());
     on!(on_install, |s| if let Some(id) = s.selected.clone() { s.enqueue(&id) });
     on!(on_queue_resume, |s, id| s.enqueue(&id));
     on!(on_queue_cancel, |s, id| s.cancel(&id));
@@ -1184,7 +1362,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         s.render();
     });
     ui.run()?;
+    // closed while an account was being added: the one before comes back
+    state.borrow().cancel_sign_in();
+    if let Err(e) = accounts::recover() { eprintln!("account not restored: {e}") }
     // a download left unfinished shows as paused next time
     state.borrow_mut().end_download(After::Pause);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn reads_the_sign_in_code() {
+        assert_eq!(super::sign_in_code("  2. Enter the code  ABCD1234\r").as_deref(), Some("ABCD1234"));
+        assert_eq!(super::sign_in_code("  3. Sign in and allow access."), None);
+    }
 }

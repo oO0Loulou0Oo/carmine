@@ -216,27 +216,34 @@ pub fn get(url: &str, query: &[(&str, &str)], limit: u64) -> Result<Vec<u8>, Str
     if data.len() as u64 > limit { Err(tr("answer too large", "réponse trop grande").into()) } else { Ok(data) }
 }
 
-/// The name and picture address in the Xbox profile service's answer.
-fn parse_profile(answer: &[u8]) -> Option<(String, String)> {
+/// The id, name and picture address in the Xbox profile service's answer.
+fn parse_profile(answer: &[u8]) -> Option<(String, String, String)> {
     let v: Value = serde_json::from_slice(answer).ok()?;
+    let id = v["profileUsers"][0]["id"].as_str().unwrap_or_default().to_owned();
     let settings = v["profileUsers"][0]["settings"].as_array()?;
     let value = |id: &str| settings.iter().find(|s| s["id"] == id).and_then(|s| s["value"].as_str()).unwrap_or_default().to_owned();
     // the service still gives plain http addresses, for a host with an https twin
     let picture = value("GameDisplayPicRaw").replacen("http://images-eds.xboxlive.com/", "https://images-eds-ssl.xboxlive.com/", 1);
     let host = picture.strip_prefix("https://").and_then(|r| r.split('/').next()).unwrap_or_default();
     let trusted = host.ends_with(".xboxlive.com") || host.ends_with(".microsoft.com");
-    Some((value("Gamertag"), if trusted { picture } else { String::new() })).filter(|(name, _)| !name.is_empty())
+    Some((id, value("Gamertag"), if trusted { picture } else { String::new() })).filter(|(_, name, _)| !name.is_empty())
+}
+
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    pub picture: Option<Vec<u8>>,
 }
 
 /// The account's name, and its picture if it could be fetched.
-pub fn profile(answer: &[u8]) -> Option<(String, Option<Vec<u8>>)> {
-    let (name, url) = parse_profile(answer)?;
+pub fn profile(answer: &[u8]) -> Option<Profile> {
+    let (id, name, url) = parse_profile(answer)?;
     let picture = (!url.is_empty()).then(|| {
         // the server only knows a few sizes
         let sized = format!("{url}{}w=208&h=208", if url.contains('?') { "&" } else { "?" });
         get(&sized, &[], 4 << 20).ok().filter(|d| d.starts_with(b"\x89PNG") || d.starts_with(&[0xff, 0xd8]))
     }).flatten();
-    Some((name, picture))
+    Some(Profile { id, name, picture })
 }
 
 /// Describes the account's products, by title.
@@ -361,10 +368,10 @@ mod tests {
 
     #[test]
     fn profile_keeps_to_xbox_pictures() {
-        let answer = |url: &str| format!(r#"{{"profileUsers":[{{"settings":[{{"id":"GameDisplayPicRaw","value":"{url}"}},{{"id":"Gamertag","value":"Someone"}}]}}]}}"#);
+        let answer = |url: &str| format!(r#"{{"profileUsers":[{{"id":"25354","settings":[{{"id":"GameDisplayPicRaw","value":"{url}"}},{{"id":"Gamertag","value":"Someone"}}]}}]}}"#);
         assert_eq!(parse_profile(answer("http://images-eds.xboxlive.com/image?url=a").as_bytes()),
-            Some(("Someone".into(), "https://images-eds-ssl.xboxlive.com/image?url=a".into())));
-        assert_eq!(parse_profile(answer("https://example.com/x.xboxlive.com/").as_bytes()), Some(("Someone".into(), String::new())));
+            Some(("25354".into(), "Someone".into(), "https://images-eds-ssl.xboxlive.com/image?url=a".into())));
+        assert_eq!(parse_profile(answer("https://example.com/x.xboxlive.com/").as_bytes()), Some(("25354".into(), "Someone".into(), String::new())));
         assert_eq!(parse_profile(b"{}"), None);
     }
 

@@ -12,6 +12,7 @@
 ![Carmine's library](docs/library.webp)
 
 - **Library**: the UWP games and apps your Microsoft account owns, with filters and sorting.
+- **Accounts**: add several Microsoft accounts, switch between them and sign out from the menu at the top right.
 - **Downloads**: one at a time, from a waiting list you can reorder, with pause and resume.
 - **Store**: lists, search, prices and deals. Purchases open in your browser.
 - **Setup and updates**: installs wine-uwp for you, and keeps it up to date.

@@ -9,6 +9,11 @@ Everything goes through the `wine-uwp` command ([designgears/wine-uwp](https://g
   Log: `~/.local/share/wine-uwp/logs/carmine-setup.log`.
 - **Library**: `src/helper.c` asks the account saved by wine-uwp (`winexboxauth.dll`), then the Microsoft Store's public
   catalogue describes the products. Cache: `~/.cache/carmine`.
+- **Accounts**: wine-uwp knows one account at a time, in `xboxauth.bin` in its prefix. Carmine keeps a copy per account in
+  `~/.local/share/carmine/accounts` (still encrypted by wine-uwp, readable by your user only) and puts back the one you
+  choose, after stopping Wine. That is why games and downloads must be closed first. An account being added that does not
+  sign in gives way to the one before. Signing out deletes the account's copy, and the one in `prefix.before-update`.
+  Installed games stay, but a game may refuse to start with an account that does not own it.
 - **More than 100 purchases**: wine-uwp only reads the first page. `patches/winexboxauth-library-paging.patch` reads them all.
 - **Store**: the Microsoft Store's public lists and search. The lists only show UWP games for PC. A game is claimed or
   bought on its xbox.com page, in the browser; if xbox.com does not know it, the microsoft.com cart opens instead.

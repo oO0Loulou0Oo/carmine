@@ -26,6 +26,42 @@ pub struct Product {
     pub size: u64,
     pub support: Support,
     pub art: String,
+    /// What the Store asks, if it sells the product.
+    #[serde(default)]
+    pub price: Option<Price>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Price {
+    pub now: f64,
+    pub usual: f64,
+    pub currency: String,
+}
+
+impl Price {
+    pub fn text(&self) -> String {
+        if self.now <= 0.0 {
+            return "Gratuit".into();
+        }
+        let unit = if self.currency == "EUR" { "€" } else { &self.currency };
+        let mut text = format!("{:.2} {unit}", self.now).replace('.', ",");
+        if self.usual > self.now {
+            text += &format!("  (-{:.0} %)", (1.0 - self.now / self.usual) * 100.0);
+        }
+        text
+    }
+}
+
+/// Where the next results of a Store list or search are.
+#[derive(Clone, Debug)]
+pub enum Next {
+    Page(u32),
+    Cursor(String),
+}
+
+/// A Store id that is safe to put in an address.
+fn is_id(id: &str) -> bool {
+    id.len() == 12 && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 /// Store ids of the games and apps in the helper's listing.
@@ -34,7 +70,7 @@ pub fn owned_ids(listing: &str) -> Vec<String> {
     for line in listing.lines() {
         let mut words = line.split_whitespace();
         let Some(id) = words.next() else { continue };
-        if id.len() != 12 || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        if !is_id(id) {
             continue;
         }
         if words.any(|w| w == "kind=Game" || w == "kind=Application") && !ids.iter().any(|i| i == id) {
@@ -60,6 +96,16 @@ fn art(images: &Value) -> String {
         }
     }
     String::new()
+}
+
+/// The price anyone gets: not a trial's, nor one that needs a subscription.
+fn price(p: &Value) -> Option<Price> {
+    let rows = p["DisplaySkuAvailabilities"].as_array()?.iter().filter(|r| r["Sku"]["SkuType"] != "trial");
+    let offer = rows.flat_map(|r| r["Availabilities"].as_array().into_iter().flatten()).find(|a| {
+        a["RemediationRequired"] != true && a["Actions"].as_array().is_some_and(|l| l.iter().any(|x| x == "Purchase"))
+    })?;
+    let price = &offer["OrderManagementData"]["Price"];
+    Some(Price { now: price["ListPrice"].as_f64()?, usual: price["MSRP"].as_f64().unwrap_or(0.0), currency: text(&price["CurrencyCode"]) })
 }
 
 pub fn product(p: &Value) -> Option<Product> {
@@ -105,19 +151,82 @@ pub fn product(p: &Value) -> Option<Product> {
         size,
         support: if uwp { Support::Uwp } else if gdk { Support::Gdk } else { Support::None },
         art: art(&local["Images"]),
+        price: price(p),
     })
 }
 
-fn get(url: &str, limit: u64) -> Result<Vec<u8>, String> {
+fn get(url: &str, query: &[(&str, &str)], limit: u64) -> Result<Vec<u8>, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder().https_only(true).timeout_global(Some(Duration::from_secs(25))).build().into();
-    let response = agent.get(url).call().map_err(|e| e.to_string())?;
+    let response = agent.get(url).query_pairs(query.iter().copied()).call().map_err(|e| e.to_string())?;
     let mut data = Vec::new();
     response.into_body().into_reader().take(limit + 1).read_to_end(&mut data).map_err(|e| e.to_string())?;
     if data.len() as u64 > limit { Err("réponse trop grande".into()) } else { Ok(data) }
 }
 
-/// Describes the products, 20 per request. Fails if any request does, so a partial library is never kept.
-pub fn catalogue(ids: &[String]) -> Result<Vec<Product>, String> {
+/// Describes the account's products, by title.
+pub fn library(ids: &[String]) -> Result<Vec<Product>, String> {
+    let mut all = catalogue(ids)?;
+    all.sort_by_key(|p| p.title.to_lowercase());
+    Ok(all)
+}
+
+/// The next games of one of the Store's lists that wine-uwp could run. Some lists hold few, so several pages are read.
+pub fn browse(list: &str, from: Next) -> Result<(Vec<Product>, Option<Next>), String> {
+    let Next::Page(first) = from else { return Err("page inconnue".into()) };
+    let mut found: Vec<Product> = Vec::new();
+    for page in first..first + 5 {
+        let body = listing("Reco/GetComputedProductsList", &[
+            ("listName", list), ("pgNo", &page.to_string()), ("noItems", "100"), ("filteredCategories", "AllProducts"),
+        ])?;
+        let products = catalogue(&listed_ids(&body))?;
+        found.extend(products.into_iter().filter(|p| p.support == Support::Uwp));
+        if body["hasMorePages"] != true {
+            return Ok((found, None));
+        }
+        if found.len() >= 24 {
+            return Ok((found, Some(Next::Page(page + 1))));
+        }
+    }
+    Ok((found, Some(Next::Page(first + 5))))
+}
+
+/// PC games matching the words, those for Nexus Launcher included so a known title is never just missing.
+pub fn search(words: &str, from: Option<Next>) -> Result<(Vec<Product>, Option<Next>), String> {
+    let mut query = vec![("query", words)];
+    if let Some(Next::Cursor(c)) = &from {
+        query.push(("cursor", c));
+    }
+    let body = listing("products/search", &query)?;
+    let mut found = catalogue(&listed_ids(&body))?;
+    found.retain(|p| p.support != Support::None);
+    let next = body["cursor"].as_str().filter(|c| !c.is_empty() && body["hasMorePages"] == true).map(|c| Next::Cursor(c.to_owned()));
+    Ok((found, next))
+}
+
+fn listing(what: &str, query: &[(&str, &str)]) -> Result<Value, String> {
+    let mut query = query.to_vec();
+    query.extend([("mediaType", "games"), ("gl", "FR"), ("hl", "fr-fr")]);
+    serde_json::from_slice(&get(&format!("https://apps.microsoft.com/api/{what}"), &query, 16 << 20)?).map_err(|e| e.to_string())
+}
+
+fn listed_ids(body: &Value) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for id in body["productsList"].as_array().into_iter().flatten().filter_map(|p| p["productId"].as_str()) {
+        let id = id.to_ascii_uppercase();
+        if is_id(&id) && !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
+/// The game's official page, where it is bought.
+pub fn page(id: &str) -> Option<String> {
+    is_id(id).then(|| format!("https://www.xbox.com/fr-FR/games/store/p/{id}"))
+}
+
+/// Describes the products, in the order given, 20 per request. Fails if any request does, so a partial library is never kept.
+fn catalogue(ids: &[String]) -> Result<Vec<Product>, String> {
     let batches: Vec<&[String]> = ids.chunks(20).collect();
     let mut all = Vec::new();
     for group in batches.chunks(4) {
@@ -127,7 +236,7 @@ pub fn catalogue(ids: &[String]) -> Result<Vec<Product>, String> {
                     "https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds={}&market=FR&languages=fr-fr,en-us,neutral",
                     batch.join(",")
                 );
-                let body: Value = serde_json::from_slice(&get(&url, 64 << 20)?).map_err(|e| e.to_string())?;
+                let body: Value = serde_json::from_slice(&get(&url, &[], 64 << 20)?).map_err(|e| e.to_string())?;
                 Ok(body["Products"].as_array().into_iter().flatten().filter_map(product).collect())
             })).collect();
             jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("erreur interne".into()))).collect()
@@ -136,7 +245,7 @@ pub fn catalogue(ids: &[String]) -> Result<Vec<Product>, String> {
             all.extend(r?);
         }
     }
-    all.sort_by_key(|p| p.title.to_lowercase());
+    all.sort_by_key(|p| ids.iter().position(|id| *id == p.id));
     Ok(all)
 }
 
@@ -149,7 +258,7 @@ pub fn cover(p: &Product) -> Option<PathBuf> {
     if p.art.is_empty() {
         return None;
     }
-    let data = get(&format!("{}?w=360&q=85&format=jpg", p.art), 8 << 20).ok()?;
+    let data = get(&format!("{}?w=360&q=85&format=jpg", p.art), &[], 8 << 20).ok()?;
     if !data.starts_with(&[0xff, 0xd8]) {
         return None;
     }
@@ -190,6 +299,23 @@ mod tests {
         assert_eq!(of("MSIXVC", "Windows.Desktop", "x64"), Support::Gdk);
         assert_eq!(of("EAppxBundle", "Windows.Xbox", "x64"), Support::None);
         assert_eq!(of("Appx", "Windows.Universal", "arm"), Support::None);
+    }
+
+    #[test]
+    fn prices() {
+        let offer = |actions: &[&str], now: f64, remedy: bool| json!({"Actions":actions,"RemediationRequired":remedy,
+            "OrderManagementData":{"Price":{"ListPrice":now,"MSRP":20.0,"CurrencyCode":"EUR"}}});
+        let of = |offers: Value| price(&json!({"DisplaySkuAvailabilities":[{"Sku":{"SkuType":"full"},"Availabilities":offers}]}));
+        assert_eq!(of(json!([offer(&["License"], 0.0, false), offer(&["Purchase"], 1.0, true), offer(&["Purchase"], 5.0, false)])).unwrap().text(), "5,00 €  (-75 %)");
+        assert_eq!(of(json!([offer(&["Purchase"], 0.0, false)])).unwrap().text(), "Gratuit");
+        assert_eq!(of(json!([offer(&["Redeem"], 0.0, false)])), None);
+    }
+
+    #[test]
+    fn listed_ids_are_checked() {
+        let body = json!({"productsList":[{"productId":"9nblggh4pbbm"},{"productId":"9NBLGGH4PBBM"},{"productId":"../../etc/x&"},{}]});
+        assert_eq!(listed_ids(&body), ["9NBLGGH4PBBM"]);
+        assert_eq!(page("a&b=c/../../"), None);
     }
 
     #[test]

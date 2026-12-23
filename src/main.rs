@@ -11,12 +11,14 @@ use std::process::{Child, Stdio};
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
-use store::{Product, Support};
+use store::{Next, Product, Support};
 
 slint::include_modules!();
 
 enum Event {
     Library(Result<Vec<Product>, LibraryError>),
+    /// the request it answers, and what it found
+    Store(u64, Result<(Vec<Product>, Option<Next>), String>),
     Cover(String, PathBuf),
     Line(u64, String),
     DownloadEnded(u64),
@@ -77,6 +79,19 @@ struct State {
     errors: HashMap<String, String>,
     stopping: bool,
     uninstalling: HashSet<String>,
+    shop: Shop,
+}
+
+/// The Store page.
+struct Shop {
+    products: Vec<Product>,
+    list: String,
+    next: Option<Next>,
+    /// the latest request; answers to older ones are dropped
+    request: u64,
+    loading: bool,
+    /// search words changed: ask once typing pauses
+    typed: Option<Instant>,
 }
 
 fn size_text(bytes: u64) -> String {
@@ -112,7 +127,41 @@ fn failure_text(last: &str) -> String {
 
 impl State {
     fn product(&self, id: &str) -> Option<&Product> {
-        self.products.iter().find(|p| p.id == id)
+        self.products.iter().chain(&self.shop.products).find(|p| p.id == id)
+    }
+    /// In the account's library, or on the disk.
+    fn owned(&self, p: &Product) -> bool {
+        self.products.iter().any(|o| o.id == p.id) || self.app(p).is_some()
+    }
+
+    /// Loads the Store list or search on show, from its start or its next page.
+    fn load_shop(&mut self, more: bool) {
+        let from = self.shop.next.take().filter(|_| more);
+        if more && from.is_none() {
+            return;
+        }
+        if !more {
+            self.shop.products.clear();
+        }
+        self.shop.request += 1;
+        self.shop.loading = true;
+        self.shop.typed = None;
+        self.ui.unwrap().set_shop_status("Chargement du magasin…".into());
+        let (request, tx) = (self.shop.request, self.tx.clone());
+        let (list, words) = (self.shop.list.clone(), self.query.trim().to_owned());
+        std::thread::spawn(move || {
+            let result = if words.is_empty() { store::browse(&list, from.unwrap_or(Next::Page(1))) } else { store::search(&words, from) };
+            let _ = tx.send(Event::Store(request, result));
+        });
+    }
+
+    fn open_page(&self) {
+        let Some(url) = self.selected.as_deref().and_then(store::page) else { return };
+        let opened = std::process::Command::new("xdg-open").arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        match opened {
+            Ok(mut child) => { std::thread::spawn(move || child.wait()); }
+            Err(e) => self.ui.unwrap().set_status(format!("Le navigateur ne s'ouvre pas : {e}").into()),
+        }
     }
     fn app(&self, p: &Product) -> Option<&wine::Installed> {
         self.installed.iter().find(|a| !a.family.is_empty() && a.family == p.family)
@@ -141,7 +190,7 @@ impl State {
                     }
                     return Err(other(listing.lines().last().unwrap_or("aucune réponse de Wine").to_owned()));
                 }
-                store::catalogue(&store::owned_ids(&listing)).map_err(other)
+                store::library(&store::owned_ids(&listing)).map_err(other)
             })();
             let _ = tx.send(Event::Library(result));
         });
@@ -153,14 +202,14 @@ impl State {
             if !self.products.iter().any(|p| p.family == app.family) {
                 self.products.push(Product {
                     id: format!("stage:{}", app.stage), title: app.title.clone(), publisher: String::new(), description: String::new(),
-                    game: true, family: app.family.clone(), size: 0, support: Support::Uwp, art: String::new(),
+                    game: true, family: app.family.clone(), size: 0, support: Support::Uwp, art: String::new(), price: None,
                 });
             }
         }
     }
 
     fn fetch_covers(&mut self) {
-        let todo: Vec<Product> = self.products.iter().filter(|p| !p.art.is_empty() && !self.wanted_covers.contains(&p.id)).cloned().collect();
+        let todo: Vec<Product> = self.products.iter().chain(&self.shop.products).filter(|p| !p.art.is_empty() && !self.wanted_covers.contains(&p.id)).cloned().collect();
         self.wanted_covers.extend(todo.iter().map(|p| p.id.clone()));
         let todo = std::sync::Arc::new(std::sync::Mutex::new(todo.into_iter()));
         for _ in 0..6 {
@@ -196,11 +245,17 @@ impl State {
                 else if self.starting.contains_key(&app.stage) { "Démarrage…" }
                 else { "Installé" }.into();
         }
+        if !self.owned(p) {
+            return p.price.as_ref().map_or("Pas en vente".into(), |price| price.text());
+        }
         if self.partial.contains(&p.family) {
             return "En pause".into();
         }
         if self.errors.contains_key(&p.id) {
             return "Échec du téléchargement".into();
+        }
+        if self.filter == "store" {
+            return "Dans ta bibliothèque".into();
         }
         match p.support {
             Support::Uwp if p.size > 0 => size_text(p.size),
@@ -221,7 +276,11 @@ impl State {
     }
 
     fn render(&mut self) {
-        let visible: Vec<String> = self.products.iter().filter(|p| self.shown(p)).map(|p| p.id.clone()).collect();
+        let visible: Vec<String> = if self.filter == "store" {
+            self.shop.products.iter().map(|p| p.id.clone()).collect()
+        } else {
+            self.products.iter().filter(|p| self.shown(p)).map(|p| p.id.clone()).collect()
+        };
         let cards: Vec<Card> = visible.iter().filter_map(|id| self.product(id)).map(|p| {
             let cover = self.covers.get(&p.id);
             Card {
@@ -244,6 +303,7 @@ impl State {
             self.cards.set_vec(cards);
         }
         let ui = self.ui.unwrap();
+        ui.set_shop_more(self.filter == "store" && self.shop.next.is_some() && !self.shop.loading);
         let index = self.selected.as_ref().and_then(|id| self.visible.iter().position(|v| v == id));
         ui.set_selected(index.map_or(-1, |i| i as i32));
         if let Some(p) = index.and_then(|_| self.product(self.selected.as_ref()?)) {
@@ -276,10 +336,17 @@ impl State {
         let app = self.app(p);
         let active = self.active.as_ref().is_some_and(|d| d.id == p.id);
         let queued = self.queue.contains(&p.id);
-        let paused = !active && !queued && app.is_none() && self.partial.contains(&p.family);
+        let paused = self.owned(p) && !active && !queued && app.is_none() && self.partial.contains(&p.family);
         let running = app.is_some_and(|a| self.running.contains(&a.stage));
         let idle = app.is_some_and(|a| !self.running.contains(&a.stage) && !self.starting.contains_key(&a.stage) && !self.uninstalling.contains(&a.stage));
-        let note = if let Some(e) = self.errors.get(&p.id) {
+        let owned = self.owned(p);
+        let note = if !owned && p.support == Support::Uwp {
+            if p.price.is_some() {
+                "L'achat se fait sur le site officiel Xbox, avec le même compte Microsoft. Clique ensuite sur « Actualiser » pour pouvoir télécharger le jeu.".into()
+            } else {
+                "Le Microsoft Store ne vend plus ce jeu.".into()
+            }
+        } else if let Some(e) = self.errors.get(&p.id) {
             e.clone()
         } else if p.support == Support::Gdk {
             "Ce jeu n'est pas une appli UWP : installe-le avec Nexus Launcher.".into()
@@ -299,7 +366,8 @@ impl State {
             note: note.into(),
             cover: cover.cloned().unwrap_or_default(),
             has_cover: cover.is_some(),
-            can_install: p.support == Support::Uwp && app.is_none() && !active && !queued && !paused,
+            can_buy: !owned && store::page(&p.id).is_some(),
+            can_install: owned && p.support == Support::Uwp && app.is_none() && !active && !queued && !paused,
             can_resume: paused,
             can_pause: active,
             can_cancel: active || queued || paused,
@@ -318,7 +386,7 @@ impl State {
 
     fn enqueue(&mut self) {
         let Some(p) = self.selected_product() else { return };
-        if p.support != Support::Uwp || self.app(&p).is_some() || self.queue.contains(&p.id) || self.active.as_ref().is_some_and(|d| d.id == p.id) {
+        if p.support != Support::Uwp || !self.owned(&p) || self.app(&p).is_some() || self.queue.contains(&p.id) || self.active.as_ref().is_some_and(|d| d.id == p.id) {
             return;
         }
         self.errors.remove(&p.id);
@@ -511,6 +579,24 @@ impl State {
                     LibraryError::Other(e) => ui.set_status(format!("Bibliothèque non actualisée : {e}").into()),
                 }
             }
+            Event::Store(request, _) if request != self.shop.request => {}
+            Event::Store(_, result) => {
+                self.shop.loading = false;
+                let mut status = String::new();
+                match result {
+                    Ok((products, next)) => {
+                        let new: Vec<Product> = products.into_iter().filter(|p| !self.shop.products.iter().any(|o| o.id == p.id)).collect();
+                        self.shop.products.extend(new);
+                        self.shop.next = next;
+                        self.fetch_covers();
+                        if self.shop.products.is_empty() {
+                            status = "Aucun jeu PC trouvé.".into();
+                        }
+                    }
+                    Err(e) => status = format!("Magasin indisponible : {e}"),
+                }
+                ui.set_shop_status(status.into());
+            }
             Event::Cover(id, file) => match Image::load_from_path(&file) {
                 Ok(image) => { self.covers.insert(id, image); }
                 Err(_) => { let _ = std::fs::remove_file(file); }
@@ -565,6 +651,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cards, selected: None, filter: "all".into(), query: String::new(), installed: Vec::new(), partial: HashSet::new(),
         running: HashSet::new(), starting: HashMap::new(), games: Vec::new(), queue: VecDeque::new(), active: None, serial: 0,
         errors: HashMap::new(), stopping: false, uninstalling: HashSet::new(),
+        shop: Shop { products: Vec::new(), list: "MostPopular".into(), next: None, request: 0, loading: false, typed: None },
     }));
     {
         let mut s = state.borrow_mut();
@@ -588,8 +675,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }};
     }
     on!(on_select, |s, i| s.selected = s.visible.get(i as usize).cloned());
-    on!(on_set_filter, |s, f| { s.filter = f.to_string(); s.ui.unwrap().set_filter(f) });
-    on!(on_search, |s, q| s.query = q.to_string());
+    on!(on_set_filter, |s, f| {
+        s.filter = f.to_string();
+        s.ui.unwrap().set_filter(f);
+        if s.filter == "store" && (s.shop.typed.is_some() || (s.shop.products.is_empty() && !s.shop.loading)) { s.load_shop(false) }
+    });
+    on!(on_search, |s, q| { s.query = q.to_string(); s.shop.typed = Some(Instant::now()) });
+    on!(on_shop_list, |s, list| { s.shop.list = list.to_string(); s.ui.unwrap().set_shop_section(list); s.load_shop(false) });
+    on!(on_shop_next, |s| s.load_shop(true));
+    on!(on_buy, |s| s.open_page());
     on!(on_refresh, |s| s.load_library());
     on!(on_sign_in, |s| s.sign_in());
     on!(on_install, |s| s.enqueue());
@@ -612,6 +706,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut s = ticking.borrow_mut();
         let events: Vec<Event> = rx.try_iter().collect();
         let due = scanned.elapsed() > Duration::from_secs(2);
+        if s.filter == "store" && s.shop.typed.is_some_and(|t| t.elapsed() > Duration::from_millis(500)) {
+            s.load_shop(false);
+        }
         if events.is_empty() && !due {
             return;
         }

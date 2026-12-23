@@ -13,6 +13,8 @@ L'AppImage ne contient pas wine-uwp : il doit déjà être installé. Elle deman
 - **Bibliothèque** : `src/helper.c` interroge le compte enregistré par wine-uwp (`winexboxauth.dll`), puis le catalogue
   public du Microsoft Store décrit les produits. Cache : `~/.cache/carmine`.
 - **Plus de 100 achats** : wine-uwp ne lit que la première page. `patches/winexboxauth-library-paging.patch` lit tout.
+- **Magasin** : listes et recherche publiques du Microsoft Store. Les rayons ne montrent que les jeux UWP pour PC. L'achat
+  se fait sur xbox.com, dans le navigateur ; seuls les jeux de la bibliothèque du compte se téléchargent.
 - **Téléchargements** : un à la fois. La pause arrête wine-uwp, qui reprend ensuite aux fichiers déjà complets.
 - **Réglages par jeu** : le `local.env` de chaque jeu est copié dans `~/.config/carmine/games` et remis après une
   réinstallation. Gears of War 4 reçoit d'office ceux dont il a besoin.

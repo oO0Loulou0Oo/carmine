@@ -16,6 +16,7 @@ export struct Detail {
     note: string,
     cover: image,
     has-cover: bool,
+    can-buy: bool,
     can-install: bool,
     can-resume: bool,
     can-pause: bool,
@@ -120,7 +121,7 @@ export component MainWindow inherits Window {
     icon: @image-url("icon.svg");
     preferred-width: 1240px;
     preferred-height: 780px;
-    min-width: 860px;
+    min-width: 1080px;
     min-height: 560px;
     background: @linear-gradient(160deg, #5a0716 0%, #21050b 45%, #0a0304 100%);
     default-font-size: 14px;
@@ -137,11 +138,18 @@ export component MainWindow inherits Window {
     in property <float> dl-progress;
     in-out property <bool> fps;
     in property <string> confirm-text;
+    in property <string> shop-status;
+    in property <string> shop-section: "MostPopular";
+    in property <bool> shop-more;
+    in-out property <string> words;
 
     callback select(int);
     callback set-filter(string);
     callback search(string);
     callback refresh;
+    callback shop-list(string);
+    callback shop-next;
+    callback buy;
     callback sign-in;
     callback install;
     callback pause;
@@ -164,11 +172,11 @@ export component MainWindow inherits Window {
                 Text { text: "CARMINE"; color: white; font-size: 20px; font-weight: 800; letter-spacing: 2px; vertical-alignment: center; }
                 Rectangle { width: 10px; }
                 HorizontalLayout {
-                    for f in [{id: "all", name: "Jeux"}, {id: "installed", name: "Installés"}, {id: "apps", name: "Applications"}, {id: "other", name: "Hors wine-uwp"}]:
+                    for f in [{id: "all", name: "Jeux"}, {id: "installed", name: "Installés"}, {id: "apps", name: "Applications"}, {id: "other", name: "Hors wine-uwp"}, {id: "store", name: "Magasin"}]:
                         Tab { text: f.name; active: root.filter == f.id; clicked => { root.set-filter(f.id); } }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                VerticalLayout { alignment: center; Search { edited(t) => { root.search(t); } } }
+                VerticalLayout { alignment: center; Search { edited(t) => { root.words = t; root.search(t); } } }
                 VerticalLayout { alignment: center; Action { height: 38px; text: "Actualiser"; filled: false; enabled: !root.busy; clicked => { root.refresh(); } } }
             }
         }
@@ -184,12 +192,25 @@ export component MainWindow inherits Window {
                         if root.signed-out && !root.busy: VerticalLayout { alignment: center; Action { height: 34px; text: "Se connecter"; clicked => { root.sign-in(); } } }
                     }
                 }
+                if root.filter == "store": Rectangle {
+                    height: 52px;
+                    HorizontalLayout {
+                        padding-left: 19px; padding-right: 20px; padding-top: 8px; padding-bottom: 4px; spacing: 6px;
+                        if root.words == "": HorizontalLayout {
+                            spacing: 6px;
+                            for l in [{id: "MostPopular", name: "Populaires"}, {id: "TopFree", name: "Gratuits"}, {id: "TopPaid", name: "Payants"}, {id: "Deal", name: "Promos"}, {id: "NewAndRising", name: "Nouveautés"}]:
+                                Tab { text: l.name; active: root.shop-section == l.id; clicked => { root.shop-list(l.id); } }
+                        }
+                        if root.words != "": Text { text: "Résultats pour « " + root.words + " »"; color: white; font-weight: 600; vertical-alignment: center; }
+                        Text { text: root.shop-status; color: Theme.muted; vertical-alignment: center; horizontal-alignment: right; overflow: elide; horizontal-stretch: 1; }
+                    }
+                }
                 area := ScrollView {
                     vertical-stretch: 1;
                     property <int> columns: max(1, floor((self.width - 28px) / 196px));
                     property <length> cell: (self.width - 28px) / columns;
                     content-width: self.width;
-                    content-height: ceil(root.cards.length / columns) * cell + 24px;
+                    content-height: ceil(root.cards.length / columns) * cell + (root.shop-more ? 84px : 24px);
                     for card[i] in root.cards: Rectangle {
                         x: 14px + mod(i, area.columns) * area.cell;
                         y: 12px + floor(i / area.columns) * area.cell;
@@ -218,7 +239,11 @@ export component MainWindow inherits Window {
                         }
                         hover := TouchArea { mouse-cursor: pointer; clicked => { root.select(i); } }
                     }
-                    if root.cards.length == 0 && !root.busy: Text { text: "Aucun jeu ici."; color: Theme.muted; x: 20px; y: 20px; }
+                    if root.shop-more: Action {
+                        x: 19px; y: ceil(root.cards.length / area.columns) * area.cell + 22px; width: 200px;
+                        text: "Voir plus"; filled: false; clicked => { root.shop-next(); }
+                    }
+                    if root.cards.length == 0 && !root.busy && root.filter != "store": Text { text: "Aucun jeu ici."; color: Theme.muted; x: 20px; y: 20px; }
                 }
             }
             if root.selected >= 0: Rectangle {
@@ -237,6 +262,7 @@ export component MainWindow inherits Window {
                         Text { text: root.detail.info; color: Theme.text; wrap: word-wrap; }
                         if root.detail.can-play: Action { text: "Jouer"; clicked => { root.play(); } }
                         if root.detail.can-stop: Action { text: "Arrêter le jeu"; tint: Theme.danger; clicked => { root.stop(); } }
+                        if root.detail.can-buy: Action { text: "Voir sur le site Xbox"; clicked => { root.buy(); } }
                         if root.detail.can-install: Action { text: "Télécharger"; clicked => { root.install(); } }
                         if root.detail.can-resume: Action { text: "Reprendre le téléchargement"; clicked => { root.install(); } }
                         if root.detail.can-pause: Action { text: "Mettre en pause"; filled: false; clicked => { root.pause(); } }

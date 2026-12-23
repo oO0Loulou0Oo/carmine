@@ -1,0 +1,215 @@
+//! Everything on disk and every command: it all goes through the `wine-uwp` command.
+use crate::store::Product;
+use std::fs;
+use std::io;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const HELPER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/helper.exe"));
+const NVIDIA_ICD: &str = "/usr/share/vulkan/icd.d/nvidia_icd.json";
+const GEARS4: &str = "Microsoft.SpartaUWP_8wekyb3d8bbwe";
+/// Gears of War 4 hangs in full screen without these (wine-uwp pull request 15).
+const GEARS4_ENV: &str = "WINE_UWP_DXVK_COREWINDOW=1\nWINEDLLOVERRIDES+=d3d11,d3d12,d3d12core,dxgi=n\nVKD3D_CONFIG=ignore_shared_fence\n";
+
+fn home() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+}
+fn xdg(var: &str, default: &str) -> PathBuf {
+    std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(default))
+}
+pub fn cache_dir() -> PathBuf {
+    xdg("XDG_CACHE_HOME", ".cache").join("carmine")
+}
+pub fn config_dir() -> PathBuf {
+    xdg("XDG_CONFIG_HOME", ".config").join("carmine")
+}
+pub fn data_dir() -> PathBuf {
+    std::env::var_os("WINE_UWP_DATA").map(PathBuf::from).unwrap_or_else(|| xdg("XDG_DATA_HOME", ".local/share").join("wine-uwp"))
+}
+pub fn program() -> PathBuf {
+    std::env::var_os("WINE_UWP").map(PathBuf::from).unwrap_or_else(|| home().join(".local/opt/wine-uwp/bin/wine-uwp"))
+}
+pub fn ready() -> bool {
+    program().is_file() && data_dir().join("prefix/.wine-uwp-ready").is_file()
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Installed {
+    pub stage: String,
+    pub family: String,
+    pub title: String,
+}
+
+fn identity(text: &str, key: &str) -> String {
+    text.lines()
+        .filter_map(|l| l.trim().strip_prefix("export ").unwrap_or(l.trim()).split_once('='))
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| v.trim_matches(|c| c == '\'' || c == '"').to_owned())
+        .unwrap_or_default()
+}
+
+pub fn installed() -> Vec<Installed> {
+    let mut apps = Vec::new();
+    for entry in fs::read_dir(data_dir().join("stage")).into_iter().flatten().flatten() {
+        let stage = entry.file_name().to_string_lossy().into_owned();
+        if stage.ends_with(".new") || stage.ends_with(".old") {
+            continue;
+        }
+        if let Ok(text) = fs::read_to_string(entry.path().join("identity.env")) {
+            apps.push(Installed {
+                family: identity(&text, "WINE_UWP_PACKAGE_FAMILY_NAME"),
+                title: Some(identity(&text, "WINE_UWP_WINDOW_TITLE")).filter(|t| !t.is_empty()).unwrap_or_else(|| stage.clone()),
+                stage,
+            });
+        }
+    }
+    apps
+}
+
+/// Name_Version_Arch_Resource_Publisher -> Name_Publisher
+fn family_of(full_name: &str) -> Option<String> {
+    let parts: Vec<&str> = full_name.trim().split('_').collect();
+    (parts.len() == 5).then(|| format!("{}_{}", parts[0], parts[4]))
+}
+
+/// Interrupted downloads, which wine-uwp resumes: (family, directory).
+pub fn partial() -> Vec<(String, PathBuf)> {
+    fs::read_dir(data_dir().join("stage")).into_iter().flatten().flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".new"))
+        .filter_map(|e| Some((family_of(&fs::read_to_string(e.path().join(".wine-uwp-partial")).ok()?)?, e.path())))
+        .collect()
+}
+
+/// `wine-uwp run` holds a lock on this file for as long as the app lives.
+pub fn running(stage: &str) -> bool {
+    match fs::File::open(data_dir().join("logs").join(format!(".{stage}.running"))) {
+        Ok(f) => matches!(f.try_lock_shared(), Err(fs::TryLockError::WouldBlock)),
+        Err(_) => false,
+    }
+}
+
+pub fn free_space() -> u64 {
+    let Ok(path) = std::ffi::CString::new(data_dir().to_string_lossy().as_bytes()) else { return 0 };
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid path and a properly sized buffer
+    if unsafe { libc::statvfs(path.as_ptr(), &mut s) } != 0 { 0 } else { s.f_bavail as u64 * s.f_frsize as u64 }
+}
+
+pub fn helper(sign_in: bool) -> io::Result<Command> {
+    let exe = cache_dir().join("helper.exe");
+    fs::create_dir_all(cache_dir())?;
+    if fs::read(&exe).ok().as_deref() != Some(HELPER) {
+        fs::write(&exe, HELPER)?;
+    }
+    let mut cmd = Command::new(program().with_file_name("wine"));
+    cmd.arg(exe).env("WINEPREFIX", data_dir().join("prefix")).env("WINEDEBUG", "-all").current_dir(cache_dir());
+    if sign_in {
+        cmd.arg("signin");
+    }
+    Ok(cmd)
+}
+
+pub fn install(id: &str) -> Command {
+    let mut cmd = Command::new(program());
+    cmd.args(["install-store", id]).env("WINEDEBUG", "-all");
+    cmd
+}
+
+pub fn play(stage: &str, fps: bool) -> io::Result<std::process::Child> {
+    let mut cmd = Command::new(program());
+    cmd.args(["run", stage]).env("WINEDEBUG", "err+all,fixme-all");
+    if Path::new(NVIDIA_ICD).is_file() {
+        cmd.env("VK_DRIVER_FILES", NVIDIA_ICD).env("__NV_PRIME_RENDER_OFFLOAD", "1").env("__GLX_VENDOR_LIBRARY_NAME", "nvidia");
+        if fps {
+            cmd.env("__GL_SHOW_GRAPHICS_OSD", "1");
+        }
+    }
+    // its own group, so the game outlives the launcher
+    cmd.process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+}
+
+pub fn stop(stage: &str) -> bool {
+    Command::new(program()).args(["stop", stage]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .status().is_ok_and(|s| s.success())
+}
+
+/// A download or update replaces the app's directory: keep its own settings elsewhere.
+pub fn save_settings() {
+    for app in installed() {
+        let from = data_dir().join("stage").join(&app.stage).join("local.env");
+        if from.is_file() && !app.family.is_empty() && !app.family.contains('/') {
+            let _ = fs::create_dir_all(config_dir().join("games"));
+            let _ = fs::copy(from, config_dir().join("games").join(format!("{}.env", app.family)));
+        }
+    }
+}
+
+/// After an install: the app's saved settings, or the ones it is known to need, and the DirectX DLLs they name.
+pub fn apply_settings(family: &str) -> io::Result<()> {
+    let Some(app) = installed().into_iter().find(|a| a.family == family) else { return Ok(()) };
+    let stage = data_dir().join("stage").join(&app.stage);
+    let local = stage.join("local.env");
+    if !local.exists() {
+        match fs::read_to_string(config_dir().join("games").join(format!("{family}.env"))) {
+            Ok(text) => fs::write(&local, text)?,
+            Err(_) if family == GEARS4 => fs::write(&local, GEARS4_ENV)?,
+            Err(_) => return Ok(()),
+        }
+    }
+    if family == GEARS4 && fs::read_to_string(&local)?.contains("dxgi=n") {
+        let from = data_dir().join("ext/d3d-runtime/x86_64-windows");
+        for dll in ["dxgi.dll", "d3d11.dll", "d3d12.dll", "d3d12core.dll"] {
+            fs::copy(from.join(dll), stage.join("GearGame/Binaries/UWP64").join(dll))?;
+        }
+    }
+    Ok(())
+}
+
+/// Deletes an installed app's files. Saves are in the prefix and stay.
+pub fn uninstall(app: &Installed) -> io::Result<()> {
+    if app.stage.is_empty() || app.stage.contains('/') || app.stage.starts_with('.') || running(&app.stage) {
+        return Err(io::Error::other("le jeu est ouvert"));
+    }
+    save_settings();
+    fs::remove_dir_all(data_dir().join("stage").join(&app.stage))
+}
+
+/// Deletes the files of an interrupted download.
+pub fn discard(family: &str) -> io::Result<()> {
+    for (f, dir) in partial() {
+        if f == family {
+            fs::remove_dir_all(dir)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn load_library() -> Vec<Product> {
+    fs::read(cache_dir().join("library.json")).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default()
+}
+pub fn save_library(products: &[Product]) {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let _ = fs::create_dir_all(cache_dir());
+    if let (Ok(data), Ok(mut f)) = (
+        serde_json::to_vec(products),
+        fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(cache_dir().join("library.json")),
+    ) {
+        let _ = f.write_all(&data);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names() {
+        assert_eq!(family_of("Microsoft.SpartaUWP_14.4.0.2_x64__8wekyb3d8bbwe\n").as_deref(), Some(GEARS4));
+        assert_eq!(family_of("nonsense"), None);
+        let env = "export WINE_UWP_PACKAGE_FAMILY_NAME=A_b\nexport WINE_UWP_WINDOW_TITLE='Gears of War 4'\n";
+        assert_eq!(identity(env, "WINE_UWP_PACKAGE_FAMILY_NAME"), "A_b");
+        assert_eq!(identity(env, "WINE_UWP_WINDOW_TITLE"), "Gears of War 4");
+    }
+}

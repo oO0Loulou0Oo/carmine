@@ -1,0 +1,91 @@
+diff --git a/wine/dlls/winexboxauth/main.c b/wine/dlls/winexboxauth/main.c
+index 871d29c..e479190 100644
+--- a/wine/dlls/winexboxauth/main.c
++++ b/wine/dlls/winexboxauth/main.c
+@@ -628,50 +628,51 @@ int WINAPI XboxAuthSelfTest( const char *what, const char *arg )
+         printf( "owns %s -> %#lx\n", arg ? arg : "", hr );
+         return 0;
+     }
+-    /* the account's items with a Store id in ARG (comma-separated), or all of them: what CurrentApp's licences are
+-     * built from (the service ignores parentProductId and productTypes in this request) */
++    /* the account's items with a Store id in ARG (comma-separated), or all of them, every page: what CurrentApp's
++     * licences are built from (the service ignores parentProductId and productTypes in this request) */
+     if (!strcmp( what, "addons" ))
+     {
+         struct buf ids = {0};
+-        char *list = str_dup( arg ? arg : "" ), *p, *filter;
+-        const struct json *items;
+-        struct json *j;
+-        HRESULT hr;
+-        unsigned i;
++        char *list = str_dup( arg ? arg : "" ), *continuation = NULL, *p;
++        HRESULT hr = S_OK;
++        unsigned i, page;
+ 
+         for (p = strtok( list, "," ); p; p = strtok( NULL, "," ))
+             buf_printf( &ids, "%s{\"productId\":\"%s\"}", ids.n ? "," : "", p );
+-        filter = strf( "\"maxPageSize\":100,\"market\":\"US\",%s%s%s\"validityType\":\"Valid\"",
+-                       ids.n ? "\"productSkuIds\":[" : "", buf_str( &ids ), ids.n ? "]," : "" );
+-        buf_free( &ids );
+         free( list );
+-        /* a licence question, like CurrentApp's: it may register this prefix's Store device */
+-        hr = collections_query( filter, TRUE, &j );
+-        free( filter );
+-        printf( "addons -> %#lx\n", hr );
+-        if (FAILED(hr)) return 1;
+-        printf( "  answer:" );
+-        for (i = 0; i < json_count( j ); i++)
+-            printf( " %s%s", j->keys[i], j->items[i].type == JSON_STRING ? "(string)" : "" );
+-        printf( "\n" );
+-        items = json_get( j, "items" );
+-        for (i = 0; i < json_count( items ); i++)
+-        {
+-            const struct json *it = json_at( items, i );
+-            printf( "  %s %s kind=%s token=%s status=%s acquired=%s\n", json_str( json_get( it, "productId" ) ),
+-                    json_str( json_get( it, "skuId" ) ), json_str( json_get( it, "productKind" ) ),
+-                    json_str( json_get( it, "inAppOfferToken" ) ), json_str( json_get( it, "status" ) ),
+-                    json_str( json_get( it, "acquiredDate" ) ) );
+-        }
+-        if (json_count( items ))
++        for (page = 0; page < 50; page++)
+         {
+-            const struct json *it = json_at( items, 0 );
+-            printf( "  fields of the first item:" );
+-            for (i = 0; i < json_count( it ); i++) printf( " %s", it->keys[i] );
+-            printf( "\n" );
++            char *cont = continuation ? json_escape( continuation ) : NULL, *filter;
++            const struct json *items;
++            struct json *j;
++
++            filter = strf( "%s%s%s\"maxPageSize\":100,\"market\":\"US\",%s%s%s\"validityType\":\"Valid\"",
++                           cont ? "\"continuationToken\":\"" : "", cont ? cont : "", cont ? "\"," : "",
++                           ids.n ? "\"productSkuIds\":[" : "", buf_str( &ids ), ids.n ? "]," : "" );
++            free( cont );
++            /* a licence question, like CurrentApp's: it may register this prefix's Store device */
++            hr = collections_query( filter, TRUE, &j );
++            free( filter );
++            printf( "addons -> %#lx\n", hr );
++            if (FAILED(hr)) break;
++            items = json_get( j, "items" );
++            for (i = 0; i < json_count( items ); i++)
++            {
++                const struct json *it = json_at( items, i );
++                printf( "  %s %s kind=%s token=%s status=%s acquired=%s\n", json_str( json_get( it, "productId" ) ),
++                        json_str( json_get( it, "skuId" ) ), json_str( json_get( it, "productKind" ) ),
++                        json_str( json_get( it, "inAppOfferToken" ) ), json_str( json_get( it, "status" ) ),
++                        json_str( json_get( it, "acquiredDate" ) ) );
++            }
++            free( continuation );
++            p = (char *)json_str( json_get( j, "continuationToken" ) );
++            continuation = *p ? str_dup( p ) : NULL;
++            json_free( j );
++            if (!continuation) break;
+         }
+-        json_free( j );
+-        return 0;
++        free( continuation );
++        buf_free( &ids );
++        return SUCCEEDED(hr) ? 0 : 1;
+     }
+     if (!strcmp( what, "msaticket" ))
+     {

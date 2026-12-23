@@ -1,0 +1,282 @@
+import { ScrollView, Palette } from "std-widgets.slint";
+
+export struct Card {
+    title: string,
+    status: string,
+    cover: image,
+    has-cover: bool,
+    installed: bool,
+    dimmed: bool,
+}
+export struct Detail {
+    title: string,
+    publisher: string,
+    description: string,
+    info: string,
+    note: string,
+    cover: image,
+    has-cover: bool,
+    can-install: bool,
+    can-resume: bool,
+    can-pause: bool,
+    can-cancel: bool,
+    can-play: bool,
+    can-stop: bool,
+    can-uninstall: bool,
+}
+
+global Theme {
+    out property <color> panel: #160609;
+    out property <color> card: #2a0c12;
+    out property <color> line: #54202a;
+    out property <color> text: #ffffff;
+    out property <color> muted: #c9a9ae;
+    out property <color> accent: #c8102e;
+    out property <color> danger: #a85400;
+}
+
+component Action inherits Rectangle {
+    in property <string> text;
+    in property <color> tint: Theme.accent;
+    in property <bool> filled: true;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 42px;
+    min-width: label.preferred-width + 32px;
+    opacity: enabled ? 1 : 0.45;
+    border-width: scope.has-focus || ta.has-hover ? 2px : filled ? 0px : 1px;
+    border-color: scope.has-focus || ta.has-hover ? white : Theme.line;
+    background: filled ? tint : Theme.card;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == " ") { root.clicked(); return accept; }
+            reject
+        }
+    }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    label := Text { text: root.text; color: white; font-size: 14px; font-weight: 600; }
+}
+
+component Tab inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    width: label.preferred-width + 28px;
+    background: active ? #ffffff1c : ta.has-hover ? #ffffff10 : transparent;
+    accessible-role: tab;
+    accessible-label: text;
+    accessible-item-selected: active;
+    accessible-action-default => { root.clicked(); }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    label := Text { text: root.text; color: active ? white : #f0ccd2; font-size: 14px; font-weight: active ? 700 : 400; }
+    if active: Rectangle { x: 0; y: parent.height - 4px; width: 100%; height: 4px; background: white; }
+}
+
+component Search inherits Rectangle {
+    callback edited(string);
+    width: 220px; height: 38px;
+    background: #00000060;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? white : #ffffff50;
+    if input.text == "": Text { x: 12px; text: "Rechercher"; color: #e0b8be; }
+    input := TextInput {
+        x: 12px; width: parent.width - 24px; height: 100%;
+        vertical-alignment: center; single-line: true; color: white; font-size: 14px;
+        selection-background-color: Theme.accent;
+        accessible-role: text-input; accessible-label: "Rechercher";
+        edited => { root.edited(self.text); }
+    }
+}
+
+component Check inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked;
+    callback toggled;
+    height: 28px;
+    function flip() { root.checked = !root.checked; root.toggled(); }
+    accessible-role: checkbox;
+    accessible-label: text;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-action-default => { root.flip(); }
+    scope := FocusScope { key-pressed(e) => { if (e.text == " ") { root.flip(); return accept; } reject } }
+    TouchArea { mouse-cursor: pointer; clicked => { root.flip(); } }
+    Rectangle {
+        x: 0; width: 20px; height: 20px;
+        background: root.checked ? Theme.accent : Theme.card;
+        border-width: scope.has-focus ? 2px : 1px; border-color: scope.has-focus || root.checked ? white : Theme.muted;
+        if root.checked: Rectangle { width: 8px; height: 8px; background: white; }
+    }
+    Text { x: 32px; text: root.text; color: Theme.text; }
+}
+
+export component MainWindow inherits Window {
+    title: "Carmine";
+    icon: @image-url("icon.svg");
+    preferred-width: 1240px;
+    preferred-height: 780px;
+    min-width: 860px;
+    min-height: 560px;
+    background: @linear-gradient(160deg, #5a0716 0%, #21050b 45%, #0a0304 100%);
+    default-font-size: 14px;
+
+    in property <[Card]> cards;
+    in property <Detail> detail;
+    in-out property <int> selected: -1;
+    in property <string> filter: "all";
+    in property <string> status;
+    in property <bool> busy;
+    in property <bool> signed-out;
+    in property <string> dl-title;
+    in property <string> dl-text;
+    in property <float> dl-progress;
+    in-out property <bool> fps;
+    in property <string> confirm-text;
+
+    callback select(int);
+    callback set-filter(string);
+    callback search(string);
+    callback refresh;
+    callback sign-in;
+    callback install;
+    callback pause;
+    callback cancel;
+    callback play;
+    callback stop;
+    callback ask-uninstall;
+    callback confirm(bool);
+    callback fps-toggled(bool);
+
+    init => { Palette.color-scheme = ColorScheme.dark; }
+
+    VerticalLayout {
+        Rectangle {
+            height: 64px;
+            background: @linear-gradient(90deg, #c8102e 0%, #8a0a20 60%, #5a0716 100%);
+            HorizontalLayout {
+                padding-left: 20px; padding-right: 20px; spacing: 10px;
+                VerticalLayout { alignment: center; Image { source: @image-url("icon.svg"); width: 34px; height: 34px; } }
+                Text { text: "CARMINE"; color: white; font-size: 20px; font-weight: 800; letter-spacing: 2px; vertical-alignment: center; }
+                Rectangle { width: 10px; }
+                HorizontalLayout {
+                    for f in [{id: "all", name: "Jeux"}, {id: "installed", name: "Installés"}, {id: "apps", name: "Applications"}, {id: "other", name: "Hors wine-uwp"}]:
+                        Tab { text: f.name; active: root.filter == f.id; clicked => { root.set-filter(f.id); } }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout { alignment: center; Search { edited(t) => { root.search(t); } } }
+                VerticalLayout { alignment: center; Action { height: 38px; text: "Actualiser"; filled: false; enabled: !root.busy; clicked => { root.refresh(); } } }
+            }
+        }
+        HorizontalLayout {
+            vertical-stretch: 1;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                if root.status != "": Rectangle {
+                    height: 44px;
+                    HorizontalLayout {
+                        padding-left: 20px; padding-right: 20px; spacing: 10px;
+                        Text { text: root.status; color: Theme.muted; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                        if root.signed-out && !root.busy: VerticalLayout { alignment: center; Action { height: 34px; text: "Se connecter"; clicked => { root.sign-in(); } } }
+                    }
+                }
+                area := ScrollView {
+                    vertical-stretch: 1;
+                    property <int> columns: max(1, floor((self.width - 28px) / 196px));
+                    property <length> cell: (self.width - 28px) / columns;
+                    content-width: self.width;
+                    content-height: ceil(root.cards.length / columns) * cell + 24px;
+                    for card[i] in root.cards: Rectangle {
+                        x: 14px + mod(i, area.columns) * area.cell;
+                        y: 12px + floor(i / area.columns) * area.cell;
+                        width: area.cell; height: area.cell;
+                        accessible-role: button;
+                        accessible-label: card.title + ", " + card.status;
+                        accessible-action-default => { root.select(i); }
+                        Rectangle {
+                            x: 5px; y: 5px; width: parent.width - 10px; height: self.width;
+                            clip: true;
+                            background: Theme.card;
+                            opacity: card.dimmed ? 0.6 : 1;
+                            if card.has-cover: Image { source: card.cover; width: 100%; height: 100%; image-fit: cover; }
+                            Rectangle {
+                                x: 0; y: parent.height - 50px; width: 100%; height: 50px;
+                                background: #120407e0;
+                                Text { text: card.title; x: 10px; y: 7px; width: parent.width - 20px; color: white; font-weight: 600; font-size: 13px; overflow: elide; }
+                                Text { text: card.status; x: 10px; y: 27px; width: parent.width - 20px; color: Theme.muted; font-size: 12px; overflow: elide; }
+                                if card.installed: Rectangle { x: 0; y: 0; width: 4px; height: 100%; background: Theme.accent; }
+                            }
+                        }
+                        Rectangle {
+                            x: 2px; y: 2px; width: parent.width - 4px; height: parent.height - 4px;
+                            border-width: root.selected == i ? 3px : hover.has-hover ? 2px : 0px;
+                            border-color: root.selected == i ? white : #ffffffa0;
+                        }
+                        hover := TouchArea { mouse-cursor: pointer; clicked => { root.select(i); } }
+                    }
+                    if root.cards.length == 0 && !root.busy: Text { text: "Aucun jeu ici."; color: Theme.muted; x: 20px; y: 20px; }
+                }
+            }
+            if root.selected >= 0: Rectangle {
+                width: 330px;
+                background: Theme.panel;
+                ScrollView {
+                    content-width: self.width;
+                    content-height: col.preferred-height;
+                    col := VerticalLayout {
+                        width: 330px;
+                        alignment: start;
+                        padding: 20px; spacing: 12px;
+                        if root.detail.has-cover: Image { source: root.detail.cover; height: 250px; image-fit: contain; }
+                        Text { text: root.detail.title; color: Theme.text; font-size: 20px; font-weight: 700; wrap: word-wrap; }
+                        Text { text: root.detail.publisher; color: Theme.muted; wrap: word-wrap; }
+                        Text { text: root.detail.info; color: Theme.text; wrap: word-wrap; }
+                        if root.detail.can-play: Action { text: "Jouer"; clicked => { root.play(); } }
+                        if root.detail.can-stop: Action { text: "Arrêter le jeu"; tint: Theme.danger; clicked => { root.stop(); } }
+                        if root.detail.can-install: Action { text: "Télécharger"; clicked => { root.install(); } }
+                        if root.detail.can-resume: Action { text: "Reprendre le téléchargement"; clicked => { root.install(); } }
+                        if root.detail.can-pause: Action { text: "Mettre en pause"; filled: false; clicked => { root.pause(); } }
+                        if root.detail.can-cancel: Action { text: "Annuler le téléchargement"; filled: false; clicked => { root.cancel(); } }
+                        if root.detail.can-play: Check { text: "Afficher les FPS (NVIDIA)"; checked <=> root.fps; toggled => { root.fps-toggled(self.checked); } }
+                        if root.detail.note != "": Text { text: root.detail.note; color: #ffb950; wrap: word-wrap; font-size: 13px; }
+                        Text { text: root.detail.description; color: Theme.muted; wrap: word-wrap; font-size: 13px; }
+                        if root.detail.can-uninstall: Action { text: "Désinstaller"; filled: false; clicked => { root.ask-uninstall(); } }
+                    }
+                }
+            }
+        }
+        if root.dl-title != "": Rectangle {
+            height: 62px;
+            background: Theme.panel;
+            Rectangle { x: 0; y: 0; height: 4px; width: 100%; background: Theme.line; }
+            Rectangle { x: 0; y: 0; height: 4px; width: parent.width * clamp(root.dl-progress, 0, 1); background: Theme.accent; }
+            HorizontalLayout {
+                padding-left: 20px; padding-right: 20px; padding-top: 4px; spacing: 14px;
+                Text { text: root.dl-title; color: Theme.text; font-weight: 600; vertical-alignment: center; }
+                Text { text: root.dl-text; color: Theme.muted; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            }
+        }
+    }
+
+    if root.confirm-text != "": Rectangle {
+        background: #000000b0;
+        TouchArea { }
+        Rectangle {
+            width: 440px; height: box2.preferred-height;
+            background: Theme.panel; border-width: 1px; border-color: Theme.line;
+            box2 := VerticalLayout {
+                padding: 24px; spacing: 18px;
+                Text { text: root.confirm-text; color: Theme.text; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Action { text: "Garder"; filled: false; horizontal-stretch: 1; clicked => { root.confirm(false); } }
+                    Action { text: "Supprimer"; tint: Theme.danger; horizontal-stretch: 1; clicked => { root.confirm(true); } }
+                }
+            }
+        }
+    }
+}

@@ -137,7 +137,9 @@ pub fn profile() -> Option<Vec<u8>> {
 
 pub fn install(id: &str) -> Command {
     let mut cmd = Command::new(program());
-    cmd.args(["install-store", id]).env("WINEDEBUG", "-all");
+    // Microsoft refuses the newest version's licence for some games, and still gives an older one's. Only what the account
+    // owns gets here: an older version may need no licence, and wine-uwp would not ask who owns it.
+    cmd.args(["install-store", id, "--allow-older"]).env("WINEDEBUG", "-all");
     cmd
 }
 

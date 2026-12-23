@@ -215,9 +215,12 @@ fn sign_in_code(line: &str) -> Option<String> {
     (!code.is_empty() && code.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| code.to_owned())
 }
 
-/// Slint reads pictures from files only.
+/// Slint reads pictures from files only, and remembers them by path: each picture needs its own.
 fn picture_of(data: Vec<u8>) -> Option<Image> {
-    let part = wine::cache_dir().join(if data.starts_with(b"\x89PNG") { "account-picture.png" } else { "account-picture.jpg" });
+    let mut hash = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&data, &mut hash);
+    let kind = if data.starts_with(b"\x89PNG") { "png" } else { "jpg" };
+    let part = wine::cache_dir().join(format!("account-picture-{:x}.{kind}", std::hash::Hasher::finish(&hash)));
     std::fs::write(&part, data).ok()?;
     let image = Image::load_from_path(&part).ok();
     let _ = std::fs::remove_file(part);
@@ -230,8 +233,9 @@ fn open_browser(url: &str) -> bool {
 }
 
 fn failure_text(last: &str) -> String {
-    if last.contains("refused the licence") {
-        tr("Microsoft refuses this game's licence to wine-uwp, so it cannot be downloaded here.", "Microsoft refuse la licence de ce jeu à wine-uwp, il ne peut donc pas être téléchargé ici.").into()
+    if last.contains("gave no licence") {
+        tr("Microsoft gave no licence for any version of this game. The account may have reached its limit of 10 devices: remove old ones at account.microsoft.com/devices/content, then try again.",
+            "Microsoft n'a donné de licence pour aucune version de ce jeu. Le compte a peut-être atteint sa limite de 10 appareils : retire les anciens sur account.microsoft.com/devices/content, puis réessaie.").into()
     } else if last.is_empty() {
         tr("The download failed, without details.", "Le téléchargement a échoué, sans détail.").into()
     } else {

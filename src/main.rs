@@ -1,5 +1,6 @@
 //! Carmine: the UWP games and apps of a Microsoft account, downloaded and played through wine-uwp.
 mod lang;
+mod setup;
 mod store;
 mod update;
 mod wine;
@@ -30,6 +31,7 @@ enum Event {
     Checked(update::Status),
     UpdateProgress(String),
     Updated(Result<String, String>),
+    Iso(Result<Option<PathBuf>, String>),
     Cover(String, PathBuf),
     Line(u64, String),
     DownloadEnded(u64),
@@ -115,6 +117,10 @@ struct State {
     prices: Prices,
     updates: Vec<update::Status>,
     checking: usize,
+    /// wine-uwp is being installed for the first time
+    setting_up: bool,
+    /// why wine-uwp could not be installed
+    setup_error: String,
     updating: Option<(update::Part, String)>,
 }
 
@@ -256,6 +262,25 @@ impl State {
         }
     }
 
+    /// Installs wine-uwp, from an image the user has or from Microsoft's.
+    fn set_up(&mut self, iso: Option<PathBuf>) {
+        if wine::ready() || self.updating.is_some() {
+            return;
+        }
+        self.setup_error.clear();
+        self.setting_up = true;
+        self.updating = Some((update::Part::Wine, tr("Preparing…", "Préparation…").into()));
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let progress = { let tx = tx.clone(); move |p| { let _ = tx.send(Event::UpdateProgress(p)); } };
+            let _ = tx.send(Event::Updated(setup::run(iso.as_deref(), &progress)));
+        });
+    }
+    fn choose_iso(&self) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || { let _ = tx.send(Event::Iso(setup::choose_iso())); });
+    }
+
     fn update(&mut self, index: usize) {
         let Some(part) = self.updates.get(index).filter(|u| u.available).map(|u| u.part) else { return };
         if self.updating.is_some() || self.checking > 0 {
@@ -264,6 +289,9 @@ impl State {
         if part == update::Part::Carmine && self.active.is_some() {
             self.updates[index].note = tr("Wait for the current download to end", "Attends la fin du téléchargement en cours").into();
             return;
+        }
+        if part == update::Part::Wine && !wine::ready() {
+            return self.set_up(None);
         }
         if part != update::Part::Carmine {
             self.scan();
@@ -300,6 +328,7 @@ impl State {
                 version: status.map(|u| u.installed.as_str()).unwrap_or_default().into(),
                 note: progress.or(status.map(|u| u.note.as_str())).unwrap_or(tr("Checking…", "Vérification…")).into(),
                 available: status.is_some_and(|u| u.available) && self.updating.is_none() && self.checking == 0,
+                missing: status.is_some_and(|u| u.missing),
             }
         }).collect();
         if ui.get_updates().iter().ne(rows.iter().cloned()) {
@@ -307,6 +336,9 @@ impl State {
         }
         ui.set_update_count(self.updates.iter().filter(|u| u.available).count() as i32);
         ui.set_checking(self.checking > 0 || self.updating.is_some());
+        ui.set_needs_setup(self.setting_up || !wine::ready());
+        ui.set_setup_progress(self.updating.as_ref().map(|(_, text)| text.as_str()).unwrap_or_default().into());
+        ui.set_setup_error(self.setup_error.as_str().into());
         let minutes = self.prices.at.elapsed().as_secs() / 60;
         ui.set_prices_note(if self.prices.loading { tr("Refreshing prices…", "Actualisation des prix…").into() }
             else if !self.prices.error.is_empty() { trf!("Prices not refreshed: {}", "Prix non actualisés : {}", self.prices.error) }
@@ -384,7 +416,7 @@ impl State {
     fn load_library(&self) {
         let ui = self.ui.unwrap();
         if !wine::ready() {
-            ui.set_status(tr("wine-uwp is not installed or not set up yet.", "wine-uwp n'est pas installé ou pas encore configuré.").into());
+            ui.set_status("".into()); // the library says so itself
             return;
         }
         if self.wine_locked() || ui.get_busy() {
@@ -966,6 +998,10 @@ impl State {
                     u.available = result.is_err();
                     u.note = result.clone().unwrap_or_else(|e| trf!("Failed: {e}", "Échec : {e}"));
                 }
+                let fresh = std::mem::take(&mut self.setting_up);
+                if let (true, Err(e)) = (fresh, &result) {
+                    self.setup_error = e.clone();
+                }
                 if result.is_ok() && part == update::Part::Wine {
                     self.updates.retain(|u| u.part == update::Part::Carmine);
                     self.checking = 2;
@@ -973,10 +1009,14 @@ impl State {
                         let tx = self.tx.clone();
                         std::thread::spawn(move || { let _ = tx.send(Event::Checked(update::check(part))); });
                     }
-                    if let Ok(done) = result { ui.set_status(format!("wine-uwp : {done}.").into()) }
+                    if let Ok(done) = result { ui.set_status(format!("wine-uwp: {done}.").into()) }
+                    if fresh { self.load_library() }
                 }
                 self.next_download();
             }
+            Event::Iso(Ok(None)) => {}
+            Event::Iso(Ok(iso)) => self.set_up(iso),
+            Event::Iso(Err(e)) => self.setup_error = e,
             Event::NoBrowser => {
                 self.shop.awaited = None;
                 ui.set_status(tr("The browser does not open.", "Le navigateur ne s'ouvre pas.").into());
@@ -1038,7 +1078,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         errors: HashMap::new(), stopping: false, uninstalling: HashSet::new(),
         shop: Shop { products: Vec::new(), list: "MostPopular".into(), next: None, request: 0, loading: false, typed: None, awaited: None },
         filters: Filters::default(), genres: Vec::new(), saved_queue: Vec::new(), paused: HashSet::new(),
-        prices: Prices { at: Instant::now(), loading: false, error: String::new() }, updates: Vec::new(), checking: 0, updating: None,
+        prices: Prices { at: Instant::now(), loading: false, error: String::new() }, updates: Vec::new(), checking: 0, setting_up: false, setup_error: String::new(), updating: None,
     }));
     {
         let mut s = state.borrow_mut();
@@ -1098,6 +1138,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     on!(on_confirm, |s, yes| { s.ui.unwrap().set_confirm_text("".into()); if yes { s.uninstall() } });
     on!(on_check_updates, |s| s.check_updates());
     on!(on_update, |s, i| s.update(i as usize));
+    on!(on_set_up, |s| s.set_up(None));
+    on!(on_choose_iso, |s| s.choose_iso());
     on!(on_refresh_prices, |s| s.refresh_prices());
     ui.on_auto_updates_toggled(|on| set_setting("update-check", on));
     ui.on_auto_prices_toggled(|on| set_setting("price-refresh", on));

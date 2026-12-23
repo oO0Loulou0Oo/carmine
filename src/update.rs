@@ -26,6 +26,8 @@ pub struct Status {
     pub installed: String,
     pub note: String,
     pub available: bool,
+    /// to be installed, not updated
+    pub missing: bool,
 }
 
 type Result<T> = std::result::Result<T, String>;
@@ -119,7 +121,8 @@ pub fn check(part: Part) -> Status {
         Part::DirectX => check_directx(),
     };
     let (note, available) = result.unwrap_or_else(|e| (trf!("Could not check: {e}", "Vérification impossible : {e}"), false));
-    Status { part, installed, note, available }
+    let missing = installed == tr("Missing", "Absent");
+    Status { part, installed, note, available, missing }
 }
 
 pub fn update(part: Part, progress: Progress) -> Result<String> {
@@ -160,7 +163,7 @@ fn update_carmine(progress: Progress) -> Result<String> {
 const ARCHIVE: &str = "wine-uwp-x86_64.tar.xz";
 const DLLS: &str = "lib/wine/x86_64-windows";
 
-fn root() -> Result<PathBuf> {
+pub fn root() -> Result<PathBuf> {
     let program = fs::canonicalize(wine::program()).map_err(|_| tr("wine-uwp is not installed", "wine-uwp n'est pas installé"))?;
     Ok(program.parent().and_then(Path::parent).ok_or(tr("unexpected location", "emplacement inattendu"))?.to_owned())
 }
@@ -172,6 +175,9 @@ fn beside(path: &Path, suffix: &str) -> PathBuf {
 }
 
 fn check_wine() -> (String, Result<(String, bool)>) {
+    if !wine::ready() {
+        return (tr("Missing", "Absent").into(), Ok((tr("Needed to download and play", "Nécessaire pour télécharger et jouer").into(), true)));
+    }
     let commit = match root().and_then(|r| fs::read_to_string(r.join("share/wine-uwp/VERSION")).map_err(text)) {
         Ok(v) => v.trim().to_owned(),
         Err(e) => return (tr("Missing", "Absent").into(), Err(e)),
@@ -217,7 +223,7 @@ fn wine_works() -> bool {
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
-fn stop_wine(root: &Path) {
+pub fn stop_wine(root: &Path) {
     for flag in ["-k", "-w"] {
         let _ = Command::new("timeout").arg("30").arg(root.join("bin/wineserver")).arg(flag).env("WINEPREFIX", wine::data_dir().join("prefix"))
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
@@ -247,6 +253,39 @@ fn update_wine(progress: Progress) -> Result<String> {
     Ok(done)
 }
 
+/// Unpacks the archive to `to`/wine-uwp, with the start-up fix. Tells whether that one could be applied.
+fn unpack_wine(archive: &Path, to: &Path) -> Result<bool> {
+    remove(to)?;
+    fs::create_dir_all(to).map_err(text)?;
+    run(Command::new("tar").arg("-xJf").arg(archive).arg("-C").arg(to))?;
+    let new = to.join("wine-uwp");
+    if !new.join("bin/wine-uwp").is_file() {
+        return Err(tr("unexpected archive", "archive inattendue").into());
+    }
+    let combase = new.join(DLLS).join("combase.dll");
+    let mut code = fs::read(&combase).map_err(text)?;
+    let fixed = patch_combase(&mut code);
+    if fixed {
+        fs::copy(&combase, beside(&combase, ".orig")).and_then(|_| fs::write(&combase, code)).map_err(text)?;
+    }
+    Ok(fixed)
+}
+
+/// The program alone, where there is none.
+pub fn install_program(progress: Progress) -> Result<()> {
+    let program = wine::program();
+    let root = program.parent().and_then(Path::parent).ok_or(tr("unexpected location", "emplacement inattendu"))?;
+    fs::create_dir_all(root.parent().unwrap_or(root)).map_err(text)?;
+    let (archive, unpacked) = (beside(root, ".tar.xz.part"), beside(root, ".new"));
+    download(&latest(WINE_UWP, ARCHIVE)?, WINE_UWP, ARCHIVE, &archive, progress)?;
+    progress(tr("Unpacking…", "Décompression…").into());
+    // an empty folder may be there, anything else stays
+    let done = unpack_wine(&archive, &unpacked).and_then(|_| fs::rename(unpacked.join("wine-uwp"), root).map_err(text));
+    let _ = fs::remove_file(archive);
+    let _ = remove(&unpacked);
+    done
+}
+
 /// Replaces wine-uwp by the archive's; the old one and the old prefix come back if the new one does not work.
 /// Tells whether the start-up fix could be applied.
 fn install_wine(archive: &Path, progress: Progress) -> Result<bool> {
@@ -254,20 +293,9 @@ fn install_wine(archive: &Path, progress: Progress) -> Result<bool> {
     let (unpacked, previous) = (beside(&root, ".new"), beside(&root, ".previous"));
     let (prefix, saved) = (wine::data_dir().join("prefix"), wine::data_dir().join("prefix.before-update"));
     progress(tr("Unpacking…", "Décompression…").into());
-    remove(&unpacked)?;
-    fs::create_dir(&unpacked).map_err(text)?;
-    let new = unpacked.join("wine-uwp");
     let prepare = || -> Result<(bool, bool)> {
-        run(Command::new("tar").arg("-xJf").arg(archive).arg("-C").arg(&unpacked))?;
-        if !new.join("bin/wine-uwp").is_file() {
-            return Err(tr("unexpected archive", "archive inattendue").into());
-        }
-        let combase = new.join(DLLS).join("combase.dll");
-        let mut code = fs::read(&combase).map_err(text)?;
-        let fixed = patch_combase(&mut code);
-        if fixed {
-            fs::copy(&combase, beside(&combase, ".orig")).and_then(|_| fs::write(&combase, code)).map_err(text)?;
-        }
+        let fixed = unpack_wine(archive, &unpacked)?;
+        let new = unpacked.join("wine-uwp");
         // a build that reads libraries of more than 100 items, if one was put here
         let (old, auth) = (root.join(DLLS).join("winexboxauth.dll"), new.join(DLLS).join("winexboxauth.dll"));
         let kept = beside(&old, ".orig").is_file();
@@ -281,6 +309,7 @@ fn install_wine(archive: &Path, progress: Progress) -> Result<bool> {
     progress(tr("Backing up…", "Sauvegarde…").into());
     let worked = wine_works();
     stop_wine(&root);
+    let new = unpacked.join("wine-uwp");
     remove(&saved)?;
     run(Command::new("cp").args(["-a", "--reflink=auto"]).arg(&prefix).arg(&saved))?;
     remove(&previous)?;
@@ -313,6 +342,9 @@ fn install_wine(archive: &Path, progress: Progress) -> Result<bool> {
 // DXVK and vkd3d-proton
 
 fn check_directx() -> (String, Result<(String, bool)>) {
+    if !wine::ready() {
+        return (tr("Missing", "Absent").into(), Ok((tr("Comes with wine-uwp", "Vient avec wine-uwp").into(), false)));
+    }
     let dir = wine::directx_dir();
     let (Ok(dxvk), Ok(vkd3d)) = (fs::canonicalize(dir.join("dxgi.dll")), fs::canonicalize(dir.join("d3d12core.dll"))) else {
         return (tr("Missing", "Absent").into(), Ok((tr("Needed for Gears of War 4", "À installer pour Gears of War 4").into(), true)));

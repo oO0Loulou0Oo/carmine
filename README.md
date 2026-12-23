@@ -1,15 +1,20 @@
 # Carmine
 
 The UWP library of a Microsoft account on Linux: covers, download, launch and uninstall.
-Everything goes through the `wine-uwp` command ([designgears/wine-uwp](https://github.com/designgears/wine-uwp)), already set up.
+Everything goes through the `wine-uwp` command ([designgears/wine-uwp](https://github.com/designgears/wine-uwp)), which
+Carmine installs if it is missing.
 
     ./build-appimage.sh   # dist/Carmine-x86_64.AppImage (needs docker and curl)
     ./install.sh          # copies it to ~/Applications and adds it to the menu
     cargo test            # needs cargo, clang, lld and llvm
 
-The AppImage does not contain wine-uwp, which must already be installed. It needs glibc 2.35 or newer
-(Debian 12, Ubuntu 22.04).
+The AppImage needs glibc 2.35 or newer (Debian 12, Ubuntu 22.04).
 
+- **Installing wine-uwp** (`src/setup.rs`): its published build goes to `~/.local/opt/wine-uwp`, then its own scripts take the
+  Windows files from Microsoft's free Windows 11 evaluation image (7 GB, or an x64 ISO you already have) and make the
+  Wine prefix; DXVK and vkd3d-proton come last. An interrupted setup goes on from the last finished step. It needs 20 GB
+  of free space and `7z`, `python3`, `curl`, `tar`, `xz` and `zstd`. The image Carmine downloaded is deleted afterwards.
+  Log: `~/.local/share/wine-uwp/logs/carmine-setup.log`.
 - **Library**: `src/helper.c` asks the account saved by wine-uwp (`winexboxauth.dll`), then the Microsoft Store's public
   catalogue describes the products. Cache: `~/.cache/carmine`.
 - **More than 100 purchases**: wine-uwp only reads the first page. `patches/winexboxauth-library-paging.patch` reads them all.

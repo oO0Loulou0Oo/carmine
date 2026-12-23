@@ -29,6 +29,7 @@ export struct UpdateRow {
     version: string,
     note: string,
     available: bool,
+    missing: bool,
 }
 export struct Detail {
     title: string,
@@ -281,6 +282,9 @@ export component MainWindow inherits Window {
     in property <[UpdateRow]> updates;
     in property <int> update-count;
     in property <bool> checking;
+    in property <bool> needs-setup;
+    in property <string> setup-progress;
+    in property <string> setup-error;
     in-out property <bool> auto-updates: true;
     in-out property <bool> auto-prices: true;
     in property <string> prices-note;
@@ -298,6 +302,8 @@ export component MainWindow inherits Window {
     callback queue-move(string, int);
     callback check-updates;
     callback update(int);
+    callback set-up;
+    callback choose-iso;
     callback refresh-prices;
     callback auto-updates-toggled(bool);
     callback auto-prices-toggled(bool);
@@ -464,7 +470,7 @@ export component MainWindow inherits Window {
                                         Text { text: u.name + (u.version == "" ? "" : "  ·  " + u.version); color: white; font-weight: 600; overflow: elide; }
                                         Text { text: u.note; color: Theme.muted; font-size: 13px; overflow: elide; }
                                     }
-                                    if u.available: VerticalLayout { alignment: center; Action { height: 38px; text: (Lang.fr ? "Mettre à jour" : "Update"); icon: @image-url("icons/download.svg"); clicked => { root.update(i); } } }
+                                    if u.available: VerticalLayout { alignment: center; Action { height: 38px; text: u.missing ? (Lang.fr ? "Installer" : "Install") : (Lang.fr ? "Mettre à jour" : "Update"); icon: @image-url("icons/download.svg"); clicked => { root.update(i); } } }
                                 }
                             }
                             HorizontalLayout { alignment: start; Action { height: 38px; text: (Lang.fr ? "Vérifier maintenant" : "Check now"); filled: false; enabled: !root.checking; clicked => { root.check-updates(); } } }
@@ -478,7 +484,29 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
-                if root.filter == "library" || root.filter == "store": area := ScrollView {
+                if root.filter == "library" && root.needs-setup: VerticalLayout {
+                    vertical-stretch: 1;
+                    alignment: start;
+                    padding: 24px;
+                    Rectangle {
+                        background: Theme.card;
+                        Rectangle { x: 0; width: 4px; background: Theme.accent; }
+                        VerticalLayout {
+                            padding: 28px; spacing: 16px;
+                            Text { text: (Lang.fr ? "Installer wine-uwp" : "Install wine-uwp"); color: white; font-size: 18px; font-weight: 700; }
+                            Text { wrap: word-wrap; color: Theme.text; text: (Lang.fr ? "Carmine a besoin de wine-uwp pour télécharger et lancer tes jeux. Il utilise des fichiers de Windows 11, pris dans l'image d'évaluation gratuite de Microsoft." : "Carmine needs wine-uwp to download and play your games. It uses files from Windows 11, taken from Microsoft's free evaluation image."); }
+                            Text { wrap: word-wrap; color: Theme.muted; text: (Lang.fr ? "Téléchargement : environ 7 Go, sauf si tu as déjà une image ISO de Windows 11 (x64). Il faut 20 Go libres, dont environ 4 restent utilisés. Tu peux fermer Carmine : le téléchargement reprendra là où il s'est arrêté." : "Download: about 7 GB, unless you already have a Windows 11 ISO image (x64). 20 GB of free space are needed, about 4 stay in use. You can close Carmine: the download goes on from where it stopped."); }
+                            if root.setup-error != "": Text { wrap: word-wrap; color: #ffb454; text: (Lang.fr ? "Installation interrompue : " : "Installation stopped: ") + root.setup-error; }
+                            if root.setup-progress != "": Text { wrap: word-wrap; color: white; font-weight: 600; text: root.setup-progress; }
+                            if root.setup-progress == "": HorizontalLayout {
+                                alignment: start; spacing: 12px;
+                                Action { text: root.setup-error == "" ? (Lang.fr ? "Installer" : "Install") : (Lang.fr ? "Reprendre" : "Try again"); icon: @image-url("icons/download.svg"); clicked => { root.set-up(); } }
+                                Action { text: (Lang.fr ? "J'ai déjà une image ISO" : "I already have an ISO image"); filled: false; clicked => { root.choose-iso(); } }
+                            }
+                        }
+                    }
+                }
+                if (root.filter == "library" && !root.needs-setup) || root.filter == "store": area := ScrollView {
                     vertical-stretch: 1;
                     property <int> columns: max(1, floor((self.width - 28px) / 196px));
                     property <length> cell: (self.width - 28px) / columns;

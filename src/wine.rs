@@ -151,15 +151,20 @@ fn x_authority() -> Option<String> {
     text.lines().find_map(|l| l.strip_prefix("XAUTHORITY=")).filter(|f| Path::new(f).is_file()).map(str::to_owned)
 }
 
-pub fn play(stage: &str) -> io::Result<std::process::Child> {
-    let mut cmd = Command::new(program());
-    cmd.args(["run", stage]).env("WINEDEBUG", "err+all,fixme-all");
+/// What a window needs to open, on the NVIDIA card when there is one.
+pub fn desktop(cmd: &mut Command) {
     if let Some(file) = x_authority() {
         cmd.env("XAUTHORITY", file);
     }
     if Path::new(NVIDIA_ICD).is_file() {
         cmd.env("VK_DRIVER_FILES", NVIDIA_ICD).env("__NV_PRIME_RENDER_OFFLOAD", "1").env("__GLX_VENDOR_LIBRARY_NAME", "nvidia");
     }
+}
+
+pub fn play(stage: &str) -> io::Result<std::process::Child> {
+    let mut cmd = Command::new(program());
+    cmd.args(["run", stage]).env("WINEDEBUG", "err+all,fixme-all");
+    desktop(&mut cmd);
     // its own group, so the game outlives the launcher
     cmd.process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
 }

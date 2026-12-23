@@ -26,9 +26,14 @@ rm -rf "$app"
 install -Dm755 "$cache/target/release/carmine" "$app/usr/bin/carmine"
 install -Dm644 packaging/carmine.desktop "$app/usr/share/applications/carmine.desktop"
 install -Dm644 ui/icon.svg "$app/usr/share/icons/hicolor/scalable/apps/carmine.svg"
+for png in packaging/icons/*.png; do
+    size=$(basename "$png" .png)
+    install -Dm644 "$png" "$app/usr/share/icons/hicolor/${size}x$size/apps/carmine.png"
+done
 ln -s usr/bin/carmine "$app/AppRun"
 ln -s usr/share/applications/carmine.desktop "$app/carmine.desktop"
-ln -s usr/share/icons/hicolor/scalable/apps/carmine.svg "$app/carmine.svg"
-ln -s carmine.svg "$app/.DirIcon"
+# file managers want a real PNG here, not a link to an SVG
+cp packaging/icons/256.png "$app/carmine.png"
+cp packaging/icons/256.png "$app/.DirIcon"
 ARCH=x86_64 "$cache/appimagetool" --appimage-extract-and-run --no-appstream --runtime-file "$cache/runtime" "$app" "$cache/Carmine.AppImage"
 mv -f "$cache/Carmine.AppImage" dist/Carmine-x86_64.AppImage

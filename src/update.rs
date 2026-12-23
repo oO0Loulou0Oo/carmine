@@ -1,4 +1,5 @@
 //! Keeps Carmine, wine-uwp and the DirectX libraries up to date.
+use crate::lang::{tr, trf};
 use crate::{store, wine};
 use serde_json::Value;
 use std::fs;
@@ -47,7 +48,7 @@ fn run(cmd: &mut Command) -> Result<String> {
         return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
     let error = String::from_utf8_lossy(&out.stderr);
-    Err(error.lines().last().unwrap_or("échec sans détail").to_owned())
+    Err(error.lines().last().unwrap_or(tr("failed without details", "échec sans détail")).to_owned())
 }
 
 /// GitHub's API; through `gh` when the repository is private.
@@ -67,7 +68,7 @@ struct Release {
 
 fn latest(repo: &str, file: &str) -> Result<Release> {
     let r = github(&format!("{repo}/releases/latest"))?;
-    let asset = r["assets"].as_array().into_iter().flatten().find(|a| a["name"] == file).ok_or("fichier absent de la version publiée")?;
+    let asset = r["assets"].as_array().into_iter().flatten().find(|a| a["name"] == file).ok_or(tr("file missing from the release", "fichier absent de la version publiée"))?;
     Ok(Release {
         tag: r["tag_name"].as_str().unwrap_or_default().to_owned(),
         url: asset["browser_download_url"].as_str().unwrap_or_default().to_owned(),
@@ -94,7 +95,7 @@ fn download(release: &Release, repo: &str, file: &str, to: &Path, progress: Prog
                     let percent = (done * 100).checked_div(total).unwrap_or(0);
                     if percent != shown {
                         shown = percent;
-                        progress(format!("Téléchargement {percent} %"));
+                        progress(trf!("Downloading {percent}%", "Téléchargement {percent} %"));
                     }
                 }
             }
@@ -104,7 +105,7 @@ fn download(release: &Release, repo: &str, file: &str, to: &Path, progress: Prog
         }
         let sum = run(Command::new("sha256sum").arg("--").arg(to))?;
         if sum.trim_start_matches('\\').split_whitespace().next() != Some(release.sha256.as_str()) {
-            return Err("le fichier reçu est abîmé".into());
+            return Err(tr("the file received is damaged", "le fichier reçu est abîmé").into());
         }
         Ok(())
     };
@@ -117,7 +118,7 @@ pub fn check(part: Part) -> Status {
         Part::Wine => check_wine(),
         Part::DirectX => check_directx(),
     };
-    let (note, available) = result.unwrap_or_else(|e| (format!("Vérification impossible : {e}"), false));
+    let (note, available) = result.unwrap_or_else(|e| (trf!("Could not check: {e}", "Vérification impossible : {e}"), false));
     Status { part, installed, note, available }
 }
 
@@ -136,22 +137,22 @@ const APPIMAGE: &str = "Carmine-x86_64.AppImage";
 fn check_carmine() -> Result<(String, bool)> {
     let tag = latest(CARMINE, APPIMAGE)?.tag;
     if !newer(&tag, env!("CARGO_PKG_VERSION")) {
-        return Ok(("À jour".into(), false));
+        return Ok((tr("Up to date", "À jour").into(), false));
     }
     if std::env::var_os("APPIMAGE").is_none() {
-        return Ok((format!("{tag} disponible, mais seule l'AppImage se met à jour ici"), false));
+        return Ok((trf!("{tag} available, but only the AppImage updates here", "{tag} disponible, mais seule l'AppImage se met à jour ici"), false));
     }
-    Ok((format!("{tag} disponible"), true))
+    Ok((trf!("{tag} available", "{tag} disponible"), true))
 }
 
 fn update_carmine(progress: Progress) -> Result<String> {
     use std::os::unix::fs::PermissionsExt;
-    let target = fs::canonicalize(std::env::var_os("APPIMAGE").ok_or("Carmine n'est pas lancé depuis son AppImage")?).map_err(text)?;
+    let target = fs::canonicalize(std::env::var_os("APPIMAGE").ok_or(tr("Carmine was not started from its AppImage", "Carmine n'est pas lancé depuis son AppImage"))?).map_err(text)?;
     let new = target.with_extension("part");
     let release = latest(CARMINE, APPIMAGE)?;
     download(&release, CARMINE, APPIMAGE, &new, progress)?;
     fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).and_then(|_| fs::rename(&new, target)).map_err(text)?;
-    Ok(format!("{} installé : ferme et rouvre Carmine", release.tag))
+    Ok(trf!("{} installed: close and reopen Carmine", "{} installé : ferme et rouvre Carmine", release.tag))
 }
 
 // wine-uwp
@@ -160,8 +161,8 @@ const ARCHIVE: &str = "wine-uwp-x86_64.tar.xz";
 const DLLS: &str = "lib/wine/x86_64-windows";
 
 fn root() -> Result<PathBuf> {
-    let program = fs::canonicalize(wine::program()).map_err(|_| "wine-uwp n'est pas installé")?;
-    Ok(program.parent().and_then(Path::parent).ok_or("emplacement inattendu")?.to_owned())
+    let program = fs::canonicalize(wine::program()).map_err(|_| tr("wine-uwp is not installed", "wine-uwp n'est pas installé"))?;
+    Ok(program.parent().and_then(Path::parent).ok_or(tr("unexpected location", "emplacement inattendu"))?.to_owned())
 }
 
 fn beside(path: &Path, suffix: &str) -> PathBuf {
@@ -173,7 +174,7 @@ fn beside(path: &Path, suffix: &str) -> PathBuf {
 fn check_wine() -> (String, Result<(String, bool)>) {
     let commit = match root().and_then(|r| fs::read_to_string(r.join("share/wine-uwp/VERSION")).map_err(text)) {
         Ok(v) => v.trim().to_owned(),
-        Err(e) => return ("Absent".into(), Err(e)),
+        Err(e) => return (tr("Missing", "Absent").into(), Err(e)),
     };
     let tag = github(&format!("{WINE_UWP}/tags?per_page=100")).map(|tags| {
         tags.as_array().into_iter().flatten()
@@ -184,13 +185,13 @@ fn check_wine() -> (String, Result<(String, bool)>) {
     let shown = installed.clone().unwrap_or(commit);
     (shown, tag.and_then(|_| {
         let last = latest(WINE_UWP, ARCHIVE)?.tag;
-        let Some(installed) = installed else { return Ok(("Version de développement, laissée telle quelle".into(), false)) };
+        let Some(installed) = installed else { return Ok((tr("Development version, left as it is", "Version de développement, laissée telle quelle").into(), false)) };
         Ok(if !newer(&last, &installed) {
-            ("À jour".into(), false)
+            (tr("Up to date", "À jour").into(), false)
         } else if newer(WINE_UWP_MIN, &last) {
-            (format!("{last} n'a pas le correctif plein écran de Gears 4 : Carmine attend la suivante"), false)
+            (trf!("{last} lacks the Gears 4 full screen fix: Carmine waits for the next one", "{last} n'a pas le correctif plein écran de Gears 4 : Carmine attend la suivante"), false)
         } else {
-            (format!("{last} disponible"), true)
+            (trf!("{last} available", "{last} disponible"), true)
         })
     }))
 }
@@ -230,18 +231,18 @@ fn remove(dir: &Path) -> Result<()> {
 fn update_wine(progress: Progress) -> Result<String> {
     let release = latest(WINE_UWP, ARCHIVE)?;
     if newer(WINE_UWP_MIN, &release.tag) {
-        return Err("cette version n'a pas le correctif plein écran".into());
+        return Err(tr("this version lacks the full screen fix", "cette version n'a pas le correctif plein écran").into());
     }
     let archive = beside(&root()?, ".tar.xz.part");
     download(&release, WINE_UWP, ARCHIVE, &archive, progress)?;
     let result = install_wine(&archive, progress);
     let _ = fs::remove_file(archive);
-    let mut done = format!("{} installé", release.tag);
+    let mut done = trf!("{} installed", "{} installé", release.tag);
     if !result? {
-        done += ", mais le correctif du démarrage de Gears 4 n'a pas pu être remis";
+        done += tr(", but the Gears 4 start-up fix could not be put back", ", mais le correctif du démarrage de Gears 4 n'a pas pu être remis");
     }
     if let Err(e) = update_directx(progress) {
-        done += &format!(". DirectX non actualisé : {e}");
+        done += &trf!(". DirectX not updated: {e}", ". DirectX non actualisé : {e}");
     }
     Ok(done)
 }
@@ -252,14 +253,14 @@ fn install_wine(archive: &Path, progress: Progress) -> Result<bool> {
     let root = root()?;
     let (unpacked, previous) = (beside(&root, ".new"), beside(&root, ".previous"));
     let (prefix, saved) = (wine::data_dir().join("prefix"), wine::data_dir().join("prefix.before-update"));
-    progress("Décompression…".into());
+    progress(tr("Unpacking…", "Décompression…").into());
     remove(&unpacked)?;
     fs::create_dir(&unpacked).map_err(text)?;
     let new = unpacked.join("wine-uwp");
     let prepare = || -> Result<(bool, bool)> {
         run(Command::new("tar").arg("-xJf").arg(archive).arg("-C").arg(&unpacked))?;
         if !new.join("bin/wine-uwp").is_file() {
-            return Err("archive inattendue".into());
+            return Err(tr("unexpected archive", "archive inattendue").into());
         }
         let combase = new.join(DLLS).join("combase.dll");
         let mut code = fs::read(&combase).map_err(text)?;
@@ -277,7 +278,7 @@ fn install_wine(archive: &Path, progress: Progress) -> Result<bool> {
     };
     let (fixed, kept) = prepare().inspect_err(|_| { let _ = remove(&unpacked); })?;
 
-    progress("Sauvegarde…".into());
+    progress(tr("Backing up…", "Sauvegarde…").into());
     let worked = wine_works();
     stop_wine(&root);
     remove(&saved)?;
@@ -290,7 +291,7 @@ fn install_wine(archive: &Path, progress: Progress) -> Result<bool> {
     }
     let _ = remove(&unpacked);
 
-    progress("Vérification…".into());
+    progress(tr("Checking…", "Vérification…").into());
     let mut works = wine_works();
     if !works && kept {
         let auth = root.join(DLLS).join("winexboxauth.dll");
@@ -300,13 +301,13 @@ fn install_wine(archive: &Path, progress: Progress) -> Result<bool> {
     if works || !worked {
         return Ok(fixed);
     }
-    progress("Retour à l'ancienne version…".into());
+    progress(tr("Going back to the previous version…", "Retour à l'ancienne version…").into());
     stop_wine(&root);
     remove(&root)?;
     fs::rename(&previous, &root).map_err(text)?;
     remove(&prefix)?;
     fs::rename(&saved, &prefix).map_err(text)?;
-    Err("la nouvelle version ne fonctionne pas ici, l'ancienne est remise".into())
+    Err(tr("the new version does not work here, the previous one is back", "la nouvelle version ne fonctionne pas ici, l'ancienne est remise").into())
 }
 
 // DXVK and vkd3d-proton
@@ -314,11 +315,11 @@ fn install_wine(archive: &Path, progress: Progress) -> Result<bool> {
 fn check_directx() -> (String, Result<(String, bool)>) {
     let dir = wine::directx_dir();
     let (Ok(dxvk), Ok(vkd3d)) = (fs::canonicalize(dir.join("dxgi.dll")), fs::canonicalize(dir.join("d3d12core.dll"))) else {
-        return ("Absent".into(), Ok(("À installer pour Gears of War 4".into(), true)));
+        return (tr("Missing", "Absent").into(), Ok((tr("Needed for Gears of War 4", "À installer pour Gears of War 4").into(), true)));
     };
     let stale = wine::directx_stale();
     if dxvk.to_string_lossy().contains("Proton - Experimental") {
-        let note = if stale { "Nouvelle version reçue par Steam, à copier dans le jeu" } else { "À jour, suivi par Steam" };
+        let note = if stale { tr("New version received by Steam, to be copied into the game", "Nouvelle version reçue par Steam, à copier dans le jeu") } else { tr("Up to date, kept so by Steam", "À jour, suivi par Steam") };
         return ("Proton Experimental".into(), Ok((note.into(), stale)));
     }
     let name = |p: &Path| p.ancestors().nth(2).and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -327,19 +328,19 @@ fn check_directx() -> (String, Result<(String, bool)>) {
     let script = root().and_then(|r| fs::read_to_string(r.join(D3D_SCRIPT)).map_err(text)).unwrap_or_default();
     let wanted = |key: &str| script.lines().find_map(|l| l.strip_prefix(key)).unwrap_or_default().to_owned();
     let current = dxvk == format!("dxvk-{}", wanted("DXVK_VERSION=")) && vkd3d == format!("vkd3d-proton-{}", wanted("VKD3D_VERSION="));
-    let note = if current && !stale { "À jour" } else { "Nouvelle version disponible" };
+    let note = if current && !stale { tr("Up to date", "À jour") } else { tr("New version available", "Nouvelle version disponible") };
     (format!("{dxvk}, {vkd3d}"), Ok((note.into(), !current || stale)))
 }
 
 const D3D_SCRIPT: &str = "share/wine-uwp/packaging/install-d3d-runtime.sh";
 
 fn update_directx(progress: Progress) -> Result<String> {
-    progress("DXVK et vkd3d-proton…".into());
+    progress(tr("DXVK and vkd3d-proton…", "DXVK et vkd3d-proton…").into());
     let data = wine::data_dir();
     run(Command::new("bash").arg(root()?.join(D3D_SCRIPT)).arg("--download")
         .env("UWP_BIN", &data).env("WIN11", data.join("windows")).env("WINEPREFIX", data.join("prefix")))?;
     wine::copy_directx().map_err(text)?;
-    Ok("À jour".into())
+    Ok(tr("Up to date", "À jour").into())
 }
 
 #[cfg(test)]

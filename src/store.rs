@@ -1,4 +1,5 @@
 //! The account's items and what the public Microsoft Store catalogue says about them.
+use crate::lang::{french, tr};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::Read;
@@ -46,10 +47,13 @@ pub struct Price {
 impl Price {
     pub fn text(&self) -> String {
         if self.now <= 0.0 {
-            return "Gratuit".into();
+            return tr("Free", "Gratuit").into();
         }
         let unit = if self.currency == "EUR" { "€" } else { &self.currency };
-        let mut text = format!("{:.2} {unit}", self.now).replace('.', ",");
+        let mut text = format!("{:.2} {unit}", self.now);
+        if french() {
+            text = text.replace('.', ",");
+        }
         if self.usual > self.now {
             text += &format!("  (-{:.0} %)", (1.0 - self.now / self.usual) * 100.0);
         }
@@ -103,8 +107,11 @@ fn art(images: &Value) -> String {
     String::new()
 }
 
-/// The Store's category in French. One it does not know stays as it is.
-fn genre(category: &str) -> String {
+/// The Store's category in the language on show. One it does not know stays as it is.
+pub fn genre(category: &str) -> String {
+    if !french() {
+        return category.replace(" + ", " & ");
+    }
     match category {
         "Action & adventure" => "Action et aventure",
         "Card & board" | "Card + board" => "Cartes et plateau",
@@ -138,7 +145,7 @@ fn genre(category: &str) -> String {
         "News & weather" => "Actualités et météo",
         "Travel" => "Voyage",
         "Business" => "Entreprise",
-        "" | "Other" => "Autre",
+        "" | "Other" => tr("Other", "Autre"),
         other => other,
     }.into()
 }
@@ -196,7 +203,7 @@ pub fn product(p: &Value) -> Option<Product> {
         size,
         support: if uwp { Support::Uwp } else if gdk { Support::Gdk } else { Support::None },
         art: art(&local["Images"]),
-        genre: genre(&text(&p["Properties"]["Category"])),
+        genre: text(&p["Properties"]["Category"]),
         price: price(p),
     })
 }
@@ -206,7 +213,7 @@ pub fn get(url: &str, query: &[(&str, &str)], limit: u64) -> Result<Vec<u8>, Str
     let response = agent.get(url).header("User-Agent", "Carmine").query_pairs(query.iter().copied()).call().map_err(|e| e.to_string())?;
     let mut data = Vec::new();
     response.into_body().into_reader().take(limit + 1).read_to_end(&mut data).map_err(|e| e.to_string())?;
-    if data.len() as u64 > limit { Err("réponse trop grande".into()) } else { Ok(data) }
+    if data.len() as u64 > limit { Err(tr("answer too large", "réponse trop grande").into()) } else { Ok(data) }
 }
 
 /// The name and picture address in the Xbox profile service's answer.
@@ -274,7 +281,7 @@ pub fn search(words: &str, from: Option<Next>) -> Result<(Vec<Product>, Option<N
 
 fn listing(what: &str, query: &[(&str, &str)]) -> Result<Value, String> {
     let mut query = query.to_vec();
-    query.extend([("mediaType", "games"), ("gl", "FR"), ("hl", "fr-fr")]);
+    query.extend([("mediaType", "games"), ("gl", "FR"), ("hl", tr("en-us", "fr-fr"))]);
     serde_json::from_slice(&get(&format!("https://apps.microsoft.com/api/{what}"), &query, 16 << 20)?).map_err(|e| e.to_string())
 }
 
@@ -311,13 +318,13 @@ pub fn catalogue(ids: &[String]) -> Result<Vec<Product>, String> {
         let results: Vec<Result<Vec<Product>, String>> = std::thread::scope(|s| {
             let jobs: Vec<_> = group.iter().map(|batch| s.spawn(move || {
                 let url = format!(
-                    "https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds={}&market=FR&languages=fr-fr,en-us,neutral",
-                    batch.join(",")
+                    "https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds={}&market=FR&languages={},neutral",
+                    batch.join(","), tr("en-us,fr-fr", "fr-fr,en-us")
                 );
                 let body: Value = serde_json::from_slice(&get(&url, &[], 64 << 20)?).map_err(|e| e.to_string())?;
                 Ok(body["Products"].as_array().into_iter().flatten().filter_map(product).collect())
             })).collect();
-            jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("erreur interne".into()))).collect()
+            jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err(tr("internal error", "erreur interne").into()))).collect()
         });
         for r in results {
             all.extend(r?);
@@ -390,6 +397,7 @@ mod tests {
 
     #[test]
     fn prices() {
+        crate::lang::set_french(true);
         let offer = |actions: &[&str], now: f64, remedy: bool| json!({"Actions":actions,"RemediationRequired":remedy,
             "OrderManagementData":{"Price":{"ListPrice":now,"MSRP":20.0,"CurrencyCode":"EUR"}}});
         let of = |offers: Value| price(&json!({"DisplaySkuAvailabilities":[{"Sku":{"SkuType":"full","SkuId":"0010"},"Availabilities":offers}]}));

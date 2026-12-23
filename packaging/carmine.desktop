@@ -1,7 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Carmine
-Comment=Télécharger et lancer les jeux UWP de ta bibliothèque Microsoft
+Comment=Download and play the UWP games of your Microsoft library
+Comment[fr]=Télécharger et lancer les jeux UWP de ta bibliothèque Microsoft
 Exec=carmine
 Icon=carmine
 Categories=Game;

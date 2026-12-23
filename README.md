@@ -25,7 +25,9 @@ L'AppImage ne contient pas wine-uwp : il doit déjà être installé. Elle deman
   démarrage. La pause arrête wine-uwp, qui reprend ensuite aux fichiers déjà complets.
 - **Réglages par jeu** : le `local.env` de chaque jeu est copié dans `~/.config/carmine/games` et remis après une
   réinstallation. Gears of War 4 reçoit d'office ceux dont il a besoin.
-- Les jeux MSIXVC sont affichés, mais se jouent avec Nexus Launcher.
+- Les jeux MSIXVC passent par Xodus : Carmine ouvre leur page dans Nexus Launcher pour les installer, puis les lance. Les
+  options `--open-product` et `--launch-game` de Nexus s'en chargent. Carmine ne télécharge pas pendant que Nexus télécharge.
+- L'interface est en anglais, ou en français au choix dans les paramètres (`src/lang.rs`).
 - `WINE_UWP` (commande) et `WINE_UWP_DATA` (données) changent les emplacements par défaut.
 
 Projet indépendant, sans lien avec Microsoft ni Xbox. Interface faite avec [Slint](https://slint.dev).

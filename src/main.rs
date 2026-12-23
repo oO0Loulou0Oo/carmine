@@ -1,7 +1,11 @@
 //! Carmine: the UWP games and apps of a Microsoft account, downloaded and played through wine-uwp.
+mod lang;
+mod nexus;
 mod store;
 mod update;
 mod wine;
+
+use lang::{tr, trf};
 
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 use std::cell::RefCell;
@@ -62,11 +66,11 @@ impl Download {
     }
     fn text(&self) -> String {
         if self.total == 0 {
-            return if self.stage.is_empty() { "Préparation…".into() } else { self.stage.clone() };
+            return if self.stage.is_empty() { tr("Preparing…", "Préparation…").into() } else { self.stage.clone() };
         }
-        let mut text = format!("{} sur {}", size_text(self.done), size_text(self.total));
+        let mut text = trf!("{} of {}", "{} sur {}", size_text(self.done), size_text(self.total));
         if self.speed > 1e4 {
-            text += &format!("  ·  {}/s  ·  encore {}", size_text(self.speed as u64), time_text(self.total.saturating_sub(self.done) as f64 / self.speed));
+            text += &trf!("  ·  {}/s  ·  {} left", "  ·  {}/s  ·  encore {}", size_text(self.speed as u64), time_text(self.total.saturating_sub(self.done) as f64 / self.speed));
         }
         text
     }
@@ -97,6 +101,9 @@ struct State {
     running: HashSet<String>,
     starting: HashMap<String, Instant>,
     games: Vec<Child>,
+    /// what Nexus has installed, and whether it is downloading
+    nexus: Vec<nexus::Game>,
+    nexus_downloading: bool,
     queue: VecDeque<String>,
     active: Option<Download>,
     serial: u64,
@@ -122,7 +129,7 @@ struct Filters {
     kind: i32,
     /// any, installed, not installed
     state: i32,
-    /// for Carmine, for Nexus Launcher, not for PC, any
+    /// for PC, with wine-uwp, with Xodus, not for PC, any
     source: i32,
     /// title, size, installed first
     sort: i32,
@@ -164,7 +171,10 @@ struct Shop {
 
 fn size_text(bytes: u64) -> String {
     let b = bytes as f64;
-    if b >= 1e9 { format!("{:.1} Go", b / 1e9).replace('.', ",") } else { format!("{:.0} Mo", (b / 1e6).max(1.0)) }
+    if b < 1e9 {
+        return trf!("{:.0} MB", "{:.0} Mo", (b / 1e6).max(1.0));
+    }
+    if lang::french() { format!("{:.1} Go", b / 1e9).replace('.', ",") } else { format!("{:.1} GB", b / 1e9) }
 }
 
 fn time_text(seconds: f64) -> String {
@@ -172,12 +182,12 @@ fn time_text(seconds: f64) -> String {
     if m >= 60 { format!("{} h {:02}", m / 60, m % 60) } else { format!("{m} min") }
 }
 
-/// wine-uwp's own step names, in French.
+/// wine-uwp's own step names, in the language on show.
 fn stage_text(stage: &str) -> String {
     for (from, to) in [("Signing in", "Connexion"), ("Reading the package", "Lecture du paquet"), ("Getting the licence", "Demande de licence"),
         ("Downloading framework", "Composant"), ("Downloading", "Téléchargement"), ("Unpacking", "Téléchargement")] {
         if let Some(rest) = stage.strip_prefix(from) {
-            return format!("{to}{rest}");
+            return if lang::french() { format!("{to}{rest}") } else { stage.to_owned() };
         }
     }
     stage.to_owned()
@@ -190,11 +200,11 @@ fn open_browser(url: &str) -> bool {
 
 fn failure_text(last: &str) -> String {
     if last.contains("refused the licence") {
-        "Microsoft refuse la licence de ce jeu à wine-uwp, il ne peut donc pas être téléchargé ici.".into()
+        tr("Microsoft refuses this game's licence to wine-uwp, so it cannot be downloaded here.", "Microsoft refuse la licence de ce jeu à wine-uwp, il ne peut donc pas être téléchargé ici.").into()
     } else if last.is_empty() {
-        "Le téléchargement a échoué, sans détail.".into()
+        tr("The download failed, without details.", "Le téléchargement a échoué, sans détail.").into()
     } else {
-        format!("Le téléchargement a échoué : {last}")
+        trf!("The download failed: {last}", "Le téléchargement a échoué : {last}")
     }
 }
 
@@ -226,6 +236,19 @@ impl State {
         std::thread::spawn(move || { let _ = tx.send(Event::Prices(store::catalogue(&ids))); });
     }
 
+    fn set_language(&mut self, french: bool) {
+        let file = wine::config_dir().join("french");
+        let _ = if french { std::fs::write(file, "") } else { std::fs::remove_file(file) };
+        lang::set_french(french);
+        self.ui.unwrap().global::<Lang>().set_fr(french);
+        // names and descriptions come from Microsoft in the language asked for
+        self.genres.clear();
+        self.load_library();
+        self.shop.products.clear();
+        self.updates.clear();
+        self.check_updates();
+    }
+
     fn check_updates(&mut self) {
         if self.checking > 0 || self.updating.is_some() {
             return;
@@ -243,18 +266,18 @@ impl State {
             return;
         }
         if part == update::Part::Carmine && self.active.is_some() {
-            self.updates[index].note = "Attends la fin du téléchargement en cours".into();
+            self.updates[index].note = tr("Wait for the current download to end", "Attends la fin du téléchargement en cours").into();
             return;
         }
         if part != update::Part::Carmine {
             self.scan();
             if !self.running.is_empty() || !self.starting.is_empty() || self.active.is_some() || self.stopping
                 || !self.uninstalling.is_empty() || self.ui.unwrap().get_busy() {
-                self.updates[index].note = "Ferme d'abord les jeux et attends la fin des téléchargements".into();
+                self.updates[index].note = tr("Close the games and wait for the downloads to end first", "Ferme d'abord les jeux et attends la fin des téléchargements").into();
                 return;
             }
         }
-        self.updating = Some((part, "Préparation…".into()));
+        self.updating = Some((part, tr("Preparing…", "Préparation…").into()));
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let progress = { let tx = tx.clone(); move |p| { let _ = tx.send(Event::UpdateProgress(p)); } };
@@ -276,10 +299,10 @@ impl State {
                 name: match part {
                     update::Part::Carmine => "Carmine",
                     update::Part::Wine => "wine-uwp",
-                    update::Part::DirectX => "DXVK et vkd3d-proton",
+                    update::Part::DirectX => tr("DXVK and vkd3d-proton", "DXVK et vkd3d-proton"),
                 }.into(),
                 version: status.map(|u| u.installed.as_str()).unwrap_or_default().into(),
-                note: progress.or(status.map(|u| u.note.as_str())).unwrap_or("Vérification…").into(),
+                note: progress.or(status.map(|u| u.note.as_str())).unwrap_or(tr("Checking…", "Vérification…")).into(),
                 available: status.is_some_and(|u| u.available) && self.updating.is_none() && self.checking == 0,
             }
         }).collect();
@@ -289,11 +312,11 @@ impl State {
         ui.set_update_count(self.updates.iter().filter(|u| u.available).count() as i32);
         ui.set_checking(self.checking > 0 || self.updating.is_some());
         let minutes = self.prices.at.elapsed().as_secs() / 60;
-        ui.set_prices_note(if self.prices.loading { "Actualisation des prix…".into() }
-            else if !self.prices.error.is_empty() { format!("Prix non actualisés : {}", self.prices.error) }
-            else if self.shop.products.is_empty() { "Les prix se chargent à l'ouverture du Magasin".into() }
-            else if minutes == 0 { "Prix actualisés à l'instant".into() }
-            else { format!("Prix actualisés il y a {minutes} min") }.into());
+        ui.set_prices_note(if self.prices.loading { tr("Refreshing prices…", "Actualisation des prix…").into() }
+            else if !self.prices.error.is_empty() { trf!("Prices not refreshed: {}", "Prix non actualisés : {}", self.prices.error) }
+            else if self.shop.products.is_empty() { tr("Prices load when the Store is opened", "Les prix se chargent à l'ouverture du Magasin").into() }
+            else if minutes == 0 { tr("Prices refreshed just now", "Prix actualisés à l'instant").into() }
+            else { trf!("Prices refreshed {minutes} min ago", "Prix actualisés il y a {minutes} min") }.into());
         ui.set_prices_loading(self.prices.loading);
     }
 
@@ -309,7 +332,7 @@ impl State {
         self.shop.request += 1;
         self.shop.loading = true;
         self.shop.typed = None;
-        self.ui.unwrap().set_shop_status("Chargement du magasin…".into());
+        self.ui.unwrap().set_shop_status(tr("Loading the Store…", "Chargement du magasin…").into());
         let (request, tx) = (self.shop.request, self.tx.clone());
         let (list, words) = (self.shop.list.clone(), self.query.trim().to_owned());
         std::thread::spawn(move || {
@@ -322,7 +345,7 @@ impl State {
     fn buy_in_browser(&mut self) {
         let Some(p) = self.selected_product() else { return };
         self.shop.awaited = Some((p.id.clone(), Instant::now()));
-        self.ui.unwrap().set_status("La page s'ouvre dans ton navigateur. Ta bibliothèque s'actualisera à ton retour ici.".into());
+        self.ui.unwrap().set_status(tr("The page is opening in your browser. Your library will refresh when you come back.", "La page s'ouvre dans ton navigateur. Ta bibliothèque s'actualisera à ton retour ici.").into());
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let Some(url) = store::page(&p) else { return };
@@ -365,7 +388,7 @@ impl State {
     fn load_library(&self) {
         let ui = self.ui.unwrap();
         if !wine::ready() {
-            ui.set_status("wine-uwp n'est pas installé ou pas encore configuré.".into());
+            ui.set_status(tr("wine-uwp is not installed or not set up yet.", "wine-uwp n'est pas installé ou pas encore configuré.").into());
             return;
         }
         if self.wine_locked() || ui.get_busy() {
@@ -373,7 +396,7 @@ impl State {
         }
         ui.set_busy(true);
         ui.set_signed_out(false);
-        ui.set_status("Lecture de ta bibliothèque Microsoft…".into());
+        ui.set_status(tr("Reading your Microsoft library…", "Lecture de ta bibliothèque Microsoft…").into());
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let result = (|| {
@@ -386,7 +409,7 @@ impl State {
                     if listing.contains("0x80047801") || listing.contains("0x80047802") {
                         return Err(LibraryError::SignedOut);
                     }
-                    return Err(other(listing.lines().last().unwrap_or("aucune réponse de Wine").to_owned()));
+                    return Err(other(listing.lines().last().unwrap_or(tr("no answer from Wine", "aucune réponse de Wine")).to_owned()));
                 }
                 store::library(&store::owned_ids(&listing)).map_err(other)
             })();
@@ -408,6 +431,41 @@ impl State {
                 });
             }
         }
+        for game in &self.nexus {
+            if !self.products.iter().any(|p| p.id == game.store_id) {
+                self.products.push(Product {
+                    id: game.store_id.clone(), title: game.title.clone(), publisher: game.publisher.clone(), description: String::new(),
+                    game: true, family: String::new(), size: 0, support: Support::Gdk, art: String::new(), genre: String::new(), price: None,
+                });
+            }
+        }
+    }
+
+    fn nexus_game(&self, p: &Product) -> Option<&nexus::Game> {
+        self.nexus.iter().find(|g| g.store_id == p.id)
+    }
+
+    /// Opens a Xodus game in Nexus: to play it, or on its page there.
+    fn in_nexus(&mut self, play: bool) {
+        let Some(p) = self.selected_product() else { return };
+        if nexus::program().is_none() {
+            open_browser(nexus::DOWNLOAD_PAGE);
+            return;
+        }
+        let started = match self.nexus_game(&p).filter(|_| play) {
+            Some(game) => nexus::play(&game.id),
+            None => nexus::open(&p.id),
+        };
+        let ui = self.ui.unwrap();
+        match started {
+            Ok(child) => {
+                self.games.push(child);
+                self.errors.remove(&p.id);
+                ui.set_status(if play { tr("Nexus Launcher is starting the game.", "Nexus Launcher démarre le jeu.") }
+                    else { tr("The game's page is opening in Nexus Launcher.", "La page du jeu s'ouvre dans Nexus Launcher.") }.into());
+            }
+            Err(e) => { self.errors.insert(p.id, trf!("Nexus Launcher does not start: {e}", "Nexus Launcher ne démarre pas : {e}")); }
+        }
     }
 
     fn fetch_covers(&mut self) {
@@ -427,6 +485,16 @@ impl State {
 
     fn scan(&mut self) {
         self.installed = wine::installed();
+        self.nexus = nexus::games();
+        self.nexus_downloading = nexus::downloading();
+        if self.nexus_downloading {
+            // one download at a time, Nexus's included: Carmine's goes back to the front of the list
+            if self.active.as_ref().is_some_and(|d| d.after == After::Report) {
+                self.end_download(After::Requeue);
+            }
+        } else if self.active.is_none() && !self.queue.is_empty() {
+            self.next_download();
+        }
         self.partial = wine::partial().into_iter().map(|(f, _)| f).collect();
         self.running = self.installed.iter().filter(|a| wine::running(&a.stage)).map(|a| a.stage.clone()).collect();
         self.games.retain_mut(|c| matches!(c.try_wait(), Ok(None)));
@@ -436,48 +504,52 @@ impl State {
 
     fn status_of(&self, p: &Product) -> String {
         if let Some(d) = self.active.as_ref().filter(|d| d.id == p.id) {
-            return if d.total > 0 { format!("Téléchargement {} %", d.done * 100 / d.total) } else { "Préparation…".into() };
+            return if d.total > 0 { trf!("Downloading {}%", "Téléchargement {} %", d.done * 100 / d.total) } else { tr("Preparing…", "Préparation…").into() };
         }
         if self.queue.contains(&p.id) {
-            return "En attente".into();
+            return tr("Waiting", "En attente").into();
         }
         if let Some(app) = self.app(p) {
-            return if self.uninstalling.contains(&app.stage) { "Suppression…" }
-                else if self.running.contains(&app.stage) { "En cours" }
-                else if self.starting.contains_key(&app.stage) { "Démarrage…" }
-                else { "Installé" }.into();
+            return if self.uninstalling.contains(&app.stage) { tr("Deleting…", "Suppression…") }
+                else if self.running.contains(&app.stage) { tr("Running", "En cours") }
+                else if self.starting.contains_key(&app.stage) { tr("Starting…", "Démarrage…") }
+                else { tr("Installed", "Installé") }.into();
+        }
+        if self.nexus_game(p).is_some() {
+            return tr("Installed", "Installé").into();
         }
         if !self.owned(p) {
-            return p.price.as_ref().map_or("Pas en vente".into(), |price| price.text());
+            return p.price.as_ref().map_or(tr("Not for sale", "Pas en vente").into(), |price| price.text());
         }
         if self.partial.contains(&p.family) {
-            return "En pause".into();
+            return tr("Paused", "En pause").into();
         }
         if self.errors.contains_key(&p.id) {
-            return "Échec du téléchargement".into();
+            return tr("Download failed", "Échec du téléchargement").into();
         }
         if self.filter == "store" {
-            return "Dans ta bibliothèque".into();
+            return tr("In your library", "Dans ta bibliothèque").into();
         }
         match p.support {
             Support::Uwp if p.size > 0 => size_text(p.size),
-            Support::Uwp => "Téléchargeable".into(),
-            Support::Gdk => "Avec Nexus Launcher".into(),
-            Support::None => "Pas de version PC".into(),
+            Support::Uwp => tr("Can be downloaded", "Téléchargeable").into(),
+            Support::Gdk => tr("With Xodus", "Avec Xodus").into(),
+            Support::None => tr("No PC version", "Pas de version PC").into(),
         }
     }
 
     fn shown(&self, p: &Product) -> bool {
         let q = self.query.trim().to_lowercase();
         let f = &self.filters;
-        let installed = self.app(p).is_some();
+        let installed = self.app(p).is_some() || self.nexus_game(p).is_some();
         (q.is_empty() || p.title.to_lowercase().contains(&q) || p.publisher.to_lowercase().contains(&q))
             && match f.kind { 0 => p.game, 1 => !p.game, _ => true }
             && match f.state { 1 => installed, 2 => !installed, _ => true }
             && match f.source {
-                0 => p.support == Support::Uwp || installed,
-                1 => p.support == Support::Gdk,
-                2 => p.support == Support::None,
+                0 => p.support != Support::None || installed,
+                1 => p.support == Support::Uwp,
+                2 => p.support == Support::Gdk,
+                3 => p.support == Support::None,
                 _ => true,
             }
             && (f.genre.is_empty() || p.genre == f.genre)
@@ -488,7 +560,7 @@ impl State {
         let mut shown: Vec<&Product> = self.products.iter().filter(|p| self.shown(p)).collect();
         match self.filters.sort {
             1 => shown.sort_by_key(|p| std::cmp::Reverse(p.size)),
-            2 => shown.sort_by_key(|p| self.app(p).is_none()),
+            2 => shown.sort_by_key(|p| self.app(p).is_none() && self.nexus_game(p).is_none()),
             _ => {}
         }
         shown.into_iter().map(|p| p.id.clone()).collect()
@@ -497,10 +569,10 @@ impl State {
     fn render_filters(&mut self) {
         let ui = self.ui.unwrap();
         let mut genres: Vec<String> = self.products.iter().map(|p| p.genre.clone()).filter(|g| !g.is_empty()).collect();
-        genres.sort_by_key(|g| g.to_lowercase());
+        genres.sort_by_key(|g| store::genre(g).to_lowercase());
         genres.dedup();
         if genres != self.genres || ui.get_genres().row_count() == 0 {
-            let names: Vec<slint::SharedString> = std::iter::once("Tous".into()).chain(genres.iter().map(Into::into)).collect();
+            let names: Vec<slint::SharedString> = std::iter::once(tr("All", "Tous").into()).chain(genres.iter().map(|g| store::genre(g).into())).collect();
             ui.set_genres(ModelRc::new(VecModel::from(names)));
             self.genres = genres;
         }
@@ -545,10 +617,11 @@ impl State {
         }
         for (i, p) in self.queue.iter().enumerate().filter_map(|(i, id)| Some((i, self.product(id)?))) {
             let size = if p.size > 0 { format!("  ·  {}", size_text(p.size)) } else { String::new() };
-            rows.push(QueueRow { first: i == 0, last: i + 1 == self.queue.len(), ..row(p, "queued", format!("N° {} dans la liste d'attente{size}", i + 1)) });
+            rows.push(QueueRow { first: i == 0, last: i + 1 == self.queue.len(), ..row(p, "queued", trf!("No. {} in the waiting list{size}", "N° {} dans la liste d'attente{size}", i + 1)) });
         }
-        rows.extend(paused.into_iter().map(|p| row(p, "paused", self.errors.get(&p.id).cloned().unwrap_or("En pause".into()))));
+        rows.extend(paused.into_iter().map(|p| row(p, "paused", self.errors.get(&p.id).cloned().unwrap_or(tr("Paused", "En pause").into()))));
         rows.extend(failed.map(|p| row(p, "failed", self.errors[&p.id].clone())));
+        ui.set_nexus_downloading(self.nexus_downloading);
         ui.set_download_count((self.queue.len() + self.active.is_some() as usize) as i32);
         if ui.get_downloads().iter().ne(rows.iter().cloned()) {
             let model = ui.get_downloads();
@@ -585,7 +658,7 @@ impl State {
                 cover: cover.cloned().unwrap_or_default(),
                 has_cover: cover.is_some(),
                 installed: self.app(p).is_some(),
-                dimmed: p.support != Support::Uwp,
+                dimmed: p.support == Support::None,
             }
         }).collect();
         if visible == self.visible {
@@ -616,7 +689,7 @@ impl State {
                 ui.set_dl_title(self.product(&d.id).map(|p| p.title.as_str()).unwrap_or_default().into());
                 let mut text = d.text();
                 if !self.queue.is_empty() {
-                    text += &format!("  ·  {} en attente", self.queue.len());
+                    text += &trf!("  ·  {} waiting", "  ·  {} en attente", self.queue.len());
                 }
                 ui.set_dl_text(text.into());
                 ui.set_dl_progress(d.fraction());
@@ -633,20 +706,27 @@ impl State {
         let running = app.is_some_and(|a| self.running.contains(&a.stage));
         let idle = app.is_some_and(|a| !self.running.contains(&a.stage) && !self.starting.contains_key(&a.stage) && !self.uninstalling.contains(&a.stage));
         let owned = self.owned(p);
+        let in_nexus = self.nexus_game(p).is_some();
         let note = if !owned && p.support == Support::Uwp {
             if p.price.is_some() {
-                "La page officielle s'ouvre dans ton navigateur. Utilise le même compte Microsoft que wine-uwp, puis reviens ici : le jeu apparaîtra dans ta bibliothèque. Dans un panier, vérifie qu'il n'y a que ce que tu veux.".into()
+                tr("The official page opens in your browser. Use the same Microsoft account as wine-uwp, then come back: the game will appear in your library. In a cart, check that it only holds what you want.", "La page officielle s'ouvre dans ton navigateur. Utilise le même compte Microsoft que wine-uwp, puis reviens ici : le jeu apparaîtra dans ta bibliothèque. Dans un panier, vérifie qu'il n'y a que ce que tu veux.").into()
             } else {
-                "Le Microsoft Store ne vend plus ce jeu.".into()
+                tr("The Microsoft Store no longer sells this game.", "Le Microsoft Store ne vend plus ce jeu.").into()
             }
         } else if let Some(e) = self.errors.get(&p.id) {
             e.clone()
         } else if p.support == Support::Gdk {
-            "Ce jeu n'est pas une appli UWP : installe-le avec Nexus Launcher.".into()
+            if nexus::program().is_none() {
+                tr("This game runs with Xodus, through Nexus Launcher, which is not installed.", "Ce jeu fonctionne avec Xodus, par Nexus Launcher, qui n'est pas installé.")
+            } else if in_nexus {
+                tr("This game runs with Xodus. Updates and removal are on its page in Nexus Launcher.", "Ce jeu fonctionne avec Xodus. Sa mise à jour et sa suppression se font sur sa page dans Nexus Launcher.")
+            } else {
+                tr("This game runs with Xodus. Its page opens in Nexus Launcher: start the download there, then play from here.", "Ce jeu fonctionne avec Xodus. Sa page s'ouvre dans Nexus Launcher : lances-y le téléchargement, puis joue depuis ici.")
+            }.into()
         } else if p.support == Support::None {
-            "Le Microsoft Store ne propose pas de version PC compatible.".into()
+            tr("The Microsoft Store has no compatible PC version.", "Le Microsoft Store ne propose pas de version PC compatible.").into()
         } else if app.is_none() {
-            "Le téléchargement ne garantit pas que le jeu fonctionne sous Linux : wine-uwp ne les prend pas tous en charge.".into()
+            tr("A download does not guarantee that the game works on Linux: wine-uwp does not support them all.", "Le téléchargement ne garantit pas que le jeu fonctionne sous Linux : wine-uwp ne les prend pas tous en charge.").into()
         } else {
             String::new()
         };
@@ -661,14 +741,18 @@ impl State {
             has_cover: cover.is_some(),
             can_buy: !owned && store::cart(p).is_some(),
             buy_text: match &p.price {
-                Some(price) if price.now > 0.0 => "Acheter",
-                _ => "Obtenir gratuitement",
+                Some(price) if price.now > 0.0 => tr("Buy", "Acheter"),
+                _ => tr("Get for free", "Obtenir gratuitement"),
             }.into(),
             can_install: owned && p.support == Support::Uwp && app.is_none() && !active && !queued && !paused,
             can_resume: paused,
             can_pause: active,
             can_cancel: active || queued || paused,
-            can_play: idle,
+            can_play: idle || in_nexus,
+            nexus_text: if p.support != Support::Gdk || !(owned || in_nexus) { "" }
+                else if nexus::program().is_none() { tr("Get Nexus Launcher", "Obtenir Nexus Launcher") }
+                else if in_nexus { tr("Manage in Nexus", "Gérer dans Nexus") }
+                else { tr("Install with Nexus", "Installer avec Nexus") }.into(),
             can_stop: running && !self.stopping,
             can_uninstall: idle,
         }
@@ -692,7 +776,7 @@ impl State {
             + self.active.as_ref().map_or(0, |d| d.total.saturating_sub(d.done));
         let free = wine::free_space().saturating_sub(ahead);
         if !self.partial.contains(&p.family) && free < p.size {
-            self.errors.insert(p.id.clone(), format!("Pas assez de place : il faut {}, il restera {}.", size_text(p.size), size_text(free)));
+            self.errors.insert(p.id.clone(), trf!("Not enough space: {} needed, {} will be left.", "Pas assez de place : il faut {}, il restera {}.", size_text(p.size), size_text(free)));
             return;
         }
         self.queue.push_back(p.id);
@@ -710,7 +794,7 @@ impl State {
     /// Starts the first download that waits. The only place that starts one: never two at once, nor beside an update.
     fn next_download(&mut self) {
         // stopping a game ends every Wine program, a download included
-        if self.active.is_some() || self.stopping || self.updating.is_some() {
+        if self.active.is_some() || self.stopping || self.updating.is_some() || self.nexus_downloading {
             return;
         }
         let Some(id) = self.queue.pop_front() else { return };
@@ -721,7 +805,7 @@ impl State {
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
-                self.errors.insert(id, format!("wine-uwp ne démarre pas : {e}"));
+                self.errors.insert(id, trf!("wine-uwp does not start: {e}", "wine-uwp ne démarre pas : {e}"));
                 return self.next_download();
             }
         };
@@ -768,7 +852,7 @@ impl State {
 
     fn discard(&mut self, p: &Product) {
         if let Err(e) = wine::discard(&p.family) {
-            self.errors.insert(p.id.clone(), format!("Fichiers du téléchargement non supprimés : {e}"));
+            self.errors.insert(p.id.clone(), trf!("Download files not deleted: {e}", "Fichiers du téléchargement non supprimés : {e}"));
         }
     }
 
@@ -807,7 +891,7 @@ impl State {
         let Some(p) = self.product(&d.id).cloned() else { return self.next_download() };
         if ok {
             if let Err(e) = wine::apply_settings(&p.family) {
-                self.errors.insert(p.id.clone(), format!("Installé, mais ses réglages n'ont pas pu être appliqués : {e}"));
+                self.errors.insert(p.id.clone(), trf!("Installed, but its settings could not be applied: {e}", "Installé, mais ses réglages n'ont pas pu être appliqués : {e}"));
             }
         } else {
             match d.after {
@@ -824,18 +908,21 @@ impl State {
     }
 
     fn play(&mut self) {
+        if self.selected_product().is_some_and(|p| self.nexus_game(&p).is_some()) {
+            return self.in_nexus(true);
+        }
         if self.wine_locked() {
-            self.ui.unwrap().set_status("wine-uwp se met à jour : réessaie dans un instant.".into());
+            self.ui.unwrap().set_status(tr("wine-uwp is updating: try again in a moment.", "wine-uwp se met à jour : réessaie dans un instant.").into());
             return;
         }
         let (Some(p), Some(app)) = (self.selected_product(), self.selected_app()) else { return };
-        match wine::play(&app.stage, self.ui.unwrap().get_fps()) {
+        match wine::play(&app.stage) {
             Ok(child) => {
                 self.errors.remove(&p.id);
                 self.games.push(child);
                 self.starting.insert(app.stage, Instant::now());
             }
-            Err(e) => { self.errors.insert(p.id, format!("Le jeu ne démarre pas : {e}")); }
+            Err(e) => { self.errors.insert(p.id, trf!("The game does not start: {e}", "Le jeu ne démarre pas : {e}")); }
         }
     }
 
@@ -863,7 +950,7 @@ impl State {
         }
         let ui = self.ui.unwrap();
         ui.set_busy(true);
-        ui.set_status("Connexion à Microsoft…".into());
+        ui.set_status(tr("Connecting to Microsoft…", "Connexion à Microsoft…").into());
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let ok = (|| {
@@ -899,9 +986,9 @@ impl State {
                         ui.set_signed_out(true);
                         wine::forget_profile();
                         self.show_profile();
-                        ui.set_status("Connecte ton compte Microsoft pour voir tes jeux.".into());
+                        ui.set_status(tr("Sign in to your Microsoft account to see your games.", "Connecte ton compte Microsoft pour voir tes jeux.").into());
                     }
-                    LibraryError::Other(e) => ui.set_status(format!("Bibliothèque non actualisée : {e}").into()),
+                    LibraryError::Other(e) => ui.set_status(trf!("Library not refreshed: {e}", "Bibliothèque non actualisée : {e}").into()),
                 }
             }
             Event::Store(request, _) if request != self.shop.request => {}
@@ -919,10 +1006,10 @@ impl State {
                         self.shop.next = next;
                         self.fetch_covers();
                         if self.shop.products.is_empty() {
-                            status = "Aucun jeu PC trouvé.".into();
+                            status = tr("No PC game found.", "Aucun jeu PC trouvé.").into();
                         }
                     }
-                    Err(e) => status = format!("Magasin indisponible : {e}"),
+                    Err(e) => status = trf!("Store unavailable: {e}", "Magasin indisponible : {e}"),
                 }
                 ui.set_shop_status(status.into());
             }
@@ -946,7 +1033,7 @@ impl State {
                 let Some((part, _)) = self.updating.take() else { return };
                 if let Some(u) = self.updates.iter_mut().find(|u| u.part == part) {
                     u.available = result.is_err();
-                    u.note = result.clone().unwrap_or_else(|e| format!("Échec : {e}"));
+                    u.note = result.clone().unwrap_or_else(|e| trf!("Failed: {e}", "Échec : {e}"));
                 }
                 if result.is_ok() && part == update::Part::Wine {
                     self.updates.retain(|u| u.part == update::Part::Carmine);
@@ -961,7 +1048,7 @@ impl State {
             }
             Event::NoBrowser => {
                 self.shop.awaited = None;
-                ui.set_status("Le navigateur ne s'ouvre pas.".into());
+                ui.set_status(tr("The browser does not open.", "Le navigateur ne s'ouvre pas.").into());
             }
             Event::Cover(id, file) => match Image::load_from_path(&file) {
                 Ok(image) => { self.covers.insert(id, image); }
@@ -974,20 +1061,20 @@ impl State {
             Event::SignedIn(false) => {
                 ui.set_busy(false);
                 ui.set_signed_out(true);
-                ui.set_status("La connexion n'a pas abouti.".into());
+                ui.set_status(tr("The sign-in did not complete.", "La connexion n'a pas abouti.").into());
             }
             Event::Stopped(ok) => {
                 self.stopping = false;
                 self.scan();
                 if !ok {
-                    ui.set_status("Le jeu ne s'est pas fermé.".into());
+                    ui.set_status(tr("The game did not close.", "Le jeu ne s'est pas fermé.").into());
                 }
                 self.next_download();
             }
             Event::Uninstalled(stage, result) => {
                 self.uninstalling.remove(&stage);
                 if let Err(e) = result {
-                    ui.set_status(format!("Désinstallation incomplète : {e}").into());
+                    ui.set_status(trf!("Uninstall incomplete: {e}", "Désinstallation incomplète : {e}").into());
                 }
                 self.scan();
                 self.products.retain(|p| p.id != format!("stage:{stage}"));
@@ -1001,7 +1088,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(wine::config_dir())?;
     let lock = std::fs::File::create(wine::config_dir().join("lock"))?;
     if lock.try_lock().is_err() {
-        eprintln!("Carmine est déjà ouvert.");
+        eprintln!("{}", tr("Carmine is already open.", "Carmine est déjà ouvert."));
         return Ok(());
     }
     slint::BackendSelector::new().select()?;
@@ -1010,12 +1097,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (tx, rx): (Sender<Event>, Receiver<Event>) = channel();
     let cards = Rc::new(VecModel::default());
     ui.set_cards(ModelRc::from(cards.clone()));
-    let fps_file = wine::config_dir().join("fps");
-    ui.set_fps(fps_file.exists());
+    let _ = std::fs::remove_file(wine::config_dir().join("fps")); // an option of older versions
+    lang::set_french(wine::config_dir().join("french").exists());
+    ui.global::<Lang>().set_fr(lang::french());
     let state = Rc::new(RefCell::new(State {
         ui: ui.as_weak(), tx, products: wine::load_library(), covers: HashMap::new(), wanted_covers: HashSet::new(), visible: Vec::new(),
         cards, selected: None, filter: "library".into(), query: String::new(), installed: Vec::new(), partial: HashSet::new(),
-        running: HashSet::new(), starting: HashMap::new(), games: Vec::new(), queue: VecDeque::new(), active: None, serial: 0,
+        running: HashSet::new(), starting: HashMap::new(), games: Vec::new(), nexus: Vec::new(), nexus_downloading: false, queue: VecDeque::new(), active: None, serial: 0,
         errors: HashMap::new(), stopping: false, uninstalling: HashSet::new(),
         shop: Shop { products: Vec::new(), list: "MostPopular".into(), next: None, request: 0, loading: false, typed: None, awaited: None },
         filters: Filters::default(), genres: Vec::new(), saved_queue: Vec::new(), paused: HashSet::new(),
@@ -1062,6 +1150,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     on!(on_shop_list, |s, list| { s.shop.list = list.to_string(); s.ui.unwrap().set_shop_section(list); s.load_shop(false) });
     on!(on_shop_next, |s| s.load_shop(true));
     on!(on_buy, |s| s.buy_in_browser());
+    on!(on_nexus, |s| s.in_nexus(false));
     on!(on_refresh, |s| s.load_library());
     on!(on_sign_in, |s| s.sign_in());
     on!(on_install, |s| if let Some(id) = s.selected.clone() { s.enqueue(&id) });
@@ -1074,7 +1163,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     on!(on_play, |s| s.play());
     on!(on_stop, |s| s.stop());
     on!(on_ask_uninstall, |s| if let Some(p) = s.selected_product() {
-        s.ui.unwrap().set_confirm_text(format!("Supprimer les fichiers de « {} » ? Il faudra le retélécharger pour y rejouer. Tes sauvegardes restent sur le PC.", p.title).into())
+        s.ui.unwrap().set_confirm_text(trf!("Delete the files of “{}”? You will have to download it again to play. Your saves stay on this PC.", "Supprimer les fichiers de « {} » ? Il faudra le retélécharger pour y rejouer. Tes sauvegardes restent sur le PC.", p.title).into())
     });
     on!(on_confirm, |s, yes| { s.ui.unwrap().set_confirm_text("".into()); if yes { s.uninstall() } });
     on!(on_check_updates, |s| s.check_updates());
@@ -1082,9 +1171,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     on!(on_refresh_prices, |s| s.refresh_prices());
     ui.on_auto_updates_toggled(|on| set_setting("update-check", on));
     ui.on_auto_prices_toggled(|on| set_setting("price-refresh", on));
-    ui.on_fps_toggled(move |on| {
-        let _ = if on { std::fs::write(&fps_file, "") } else { std::fs::remove_file(&fps_file) };
-    });
+    on!(on_language, |s, i| s.set_language(i == 1));
 
     {
         use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};

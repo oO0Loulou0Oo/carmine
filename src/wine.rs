@@ -1,5 +1,6 @@
 //! Everything on disk and every command: it all goes through the `wine-uwp` command.
 use crate::store::Product;
+use crate::lang::tr;
 use std::fs;
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -150,7 +151,7 @@ fn x_authority() -> Option<String> {
     text.lines().find_map(|l| l.strip_prefix("XAUTHORITY=")).filter(|f| Path::new(f).is_file()).map(str::to_owned)
 }
 
-pub fn play(stage: &str, fps: bool) -> io::Result<std::process::Child> {
+pub fn play(stage: &str) -> io::Result<std::process::Child> {
     let mut cmd = Command::new(program());
     cmd.args(["run", stage]).env("WINEDEBUG", "err+all,fixme-all");
     if let Some(file) = x_authority() {
@@ -158,9 +159,6 @@ pub fn play(stage: &str, fps: bool) -> io::Result<std::process::Child> {
     }
     if Path::new(NVIDIA_ICD).is_file() {
         cmd.env("VK_DRIVER_FILES", NVIDIA_ICD).env("__NV_PRIME_RENDER_OFFLOAD", "1").env("__GLX_VENDOR_LIBRARY_NAME", "nvidia");
-        if fps {
-            cmd.env("__GL_SHOW_GRAPHICS_OSD", "1");
-        }
     }
     // its own group, so the game outlives the launcher
     cmd.process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
@@ -227,7 +225,7 @@ pub fn copy_directx() -> io::Result<()> {
 /// Deletes an installed app's files. Saves are in the prefix and stay.
 pub fn uninstall(app: &Installed) -> io::Result<()> {
     if app.stage.is_empty() || app.stage.contains('/') || app.stage.starts_with('.') || running(&app.stage) {
-        return Err(io::Error::other("le jeu est ouvert"));
+        return Err(io::Error::other(tr("the game is open", "le jeu est ouvert")));
     }
     save_settings();
     fs::remove_dir_all(data_dir().join("stage").join(&app.stage))

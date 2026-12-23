@@ -1,38 +1,62 @@
-# Carmine
+<p align="center"><img src="packaging/icons/128.png" alt="" width="96"></p>
+<h1 align="center">Carmine</h1>
+<p align="center">Your Microsoft Store UWP games on Linux: browse, download and play, through <a href="https://github.com/designgears/wine-uwp">wine-uwp</a>.</p>
+<p align="center">
+<a href="../../releases/latest">Download</a> ·
+<a href="#install">Install</a> ·
+<a href="#games">Games</a> ·
+<a href="docs/HOW-IT-WORKS.md">How it works</a> ·
+<a href="CONTRIBUTING.md">Contribute</a>
+</p>
 
-The UWP library of a Microsoft account on Linux: covers, download, launch and uninstall.
-Everything goes through the `wine-uwp` command ([designgears/wine-uwp](https://github.com/designgears/wine-uwp)), which
-Carmine installs if it is missing.
+![Carmine's library](docs/library.webp)
+
+- **Library**: the UWP games and apps your Microsoft account owns, with filters and sorting.
+- **Downloads**: one at a time, from a waiting list you can reorder, with pause and resume.
+- **Store**: lists, search, prices and deals. Purchases open in your browser.
+- **Setup and updates**: installs wine-uwp for you, and keeps it up to date.
+- In English and French.
+
+| A game | The Store |
+|---|---|
+| ![Gears of War 4's page](docs/game.webp) | ![The Store page](docs/store.webp) |
+
+## Install
+
+1. Download `Carmine-x86_64.AppImage` from the [latest release](../../releases/latest).
+2. Make it executable and start it:
+
+       chmod +x Carmine-x86_64.AppImage
+       ./Carmine-x86_64.AppImage
+
+3. Let Carmine install wine-uwp, then sign in to your Microsoft account.
+
+You need an x86_64 PC, glibc 2.35 or newer (Debian 12, Ubuntu 22.04) and a graphics card with Vulkan. Installing wine-uwp
+takes 20 GB of free space, `7z`, `python3`, `curl`, `tar`, `xz` and `zstd`, and downloads Microsoft's free Windows 11
+evaluation image (7 GB), unless you already have a Windows 11 x64 ISO.
+
+## Games
+
+This is a young project: many games will not work, and Microsoft refuses the licence of some. What has been tried so far,
+on one PC (CachyOS, NVIDIA):
+
+| Game | State |
+|---|---|
+| Gears of War 4 | Benchmark and campaign work, in full screen |
+| Microsoft Solitaire Collection | Opens; no cloud saves |
+
+Tried another one? [Tell us how it went](../../issues/new?template=game.yml), good or bad.
+
+**Not supported**: games in the MSIXVC format, which covers most recent PC Game Pass titles (Halo Infinite, for example).
+They are not UWP apps.
+
+Carmine only downloads what your account owns.
+
+## Build
 
     ./build-appimage.sh   # dist/Carmine-x86_64.AppImage (needs docker and curl)
     ./install.sh          # copies it to ~/Applications and adds it to the menu
     cargo test            # needs cargo, clang, lld and llvm
-
-The AppImage needs glibc 2.35 or newer (Debian 12, Ubuntu 22.04).
-
-- **Installing wine-uwp** (`src/setup.rs`): its published build goes to `~/.local/opt/wine-uwp`, then its own scripts take the
-  Windows files from Microsoft's free Windows 11 evaluation image (7 GB, or an x64 ISO you already have) and make the
-  Wine prefix; DXVK and vkd3d-proton come last. An interrupted setup goes on from the last finished step. It needs 20 GB
-  of free space and `7z`, `python3`, `curl`, `tar`, `xz` and `zstd`. The image Carmine downloaded is deleted afterwards.
-  Log: `~/.local/share/wine-uwp/logs/carmine-setup.log`.
-- **Library**: `src/helper.c` asks the account saved by wine-uwp (`winexboxauth.dll`), then the Microsoft Store's public
-  catalogue describes the products. Cache: `~/.cache/carmine`.
-- **More than 100 purchases**: wine-uwp only reads the first page. `patches/winexboxauth-library-paging.patch` reads them all.
-- **Store**: the Microsoft Store's public lists and search. The lists only show UWP games for PC. A game is claimed or
-  bought on its xbox.com page, in the browser; if xbox.com does not know it, the microsoft.com cart opens instead.
-  Only games in the account's library can be downloaded.
-- **Settings**: updates for Carmine, wine-uwp and DXVK/vkd3d-proton, and fresh prices. Carmine and wine-uwp downloads are
-  checked against their published hash. The previous wine-uwp (`wine-uwp.previous`) and prefix (`prefix.before-update`)
-  are kept, and put back if the new one does not work. While Carmine's repository is private, its updates go through `gh`.
-- **Filters**: type (games by default), status, genre, compatibility and sorting, in a single Library tab.
-- **Downloads**: always one at a time, from a waiting list that can be reordered and goes on at the next start. Pausing
-  stops wine-uwp, which later resumes from the files already complete.
-- **Per-game settings**: each game's `local.env` is copied to `~/.config/carmine/games` and put back after a
-  reinstallation. Gears of War 4 gets the ones it needs automatically.
-- **Formats**: UWP packages only (`appx`, `eappx`, `msix`, `emsix` and their bundles). MSIXVC games are listed as not
-  compatible, and hidden by default.
-- The interface is in English, or in French from the settings (`src/lang.rs`).
-- `WINE_UWP` (command) and `WINE_UWP_DATA` (data) change the default locations.
 
 ## Repositories used
 
@@ -52,4 +76,10 @@ The AppImage needs glibc 2.35 or newer (Debian 12, Ubuntu 22.04).
 
 The other Rust libraries, pulled in by these, are listed in `Cargo.lock`.
 
-Independent project, not affiliated with Microsoft or Xbox.
+## Licence
+
+[GPL-3.0-or-later](LICENSE). The icons in `ui/icons` are under the MIT licence, and the change to wine-uwp in `patches/` is under
+wine-uwp's own, LGPL-2.1-or-later.
+
+Independent project, not affiliated with Microsoft or Xbox. Game names and artwork belong to their owners.
+Developed with the help of an AI assistant (Claude Code).

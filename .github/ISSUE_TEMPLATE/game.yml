@@ -1,0 +1,28 @@
+name: Game report
+description: Tell whether a game works
+title: "[Game] "
+labels: ["game"]
+body:
+  - type: input
+    id: game
+    attributes: { label: Game, placeholder: Gears of War 4 }
+    validations: { required: true }
+  - type: dropdown
+    id: state
+    attributes:
+      label: How far does it go?
+      options: ["Playable", "Starts, with problems", "Opens, then closes or freezes", "Does not start", "Does not download"]
+    validations: { required: true }
+  - type: input
+    id: system
+    attributes: { label: Distribution and graphics card, placeholder: "CachyOS, NVIDIA RTX 4060" }
+    validations: { required: true }
+  - type: input
+    id: versions
+    attributes: { label: Carmine and wine-uwp versions, description: Shown in the settings }
+    validations: { required: true }
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: "What happens, and the log if there is one (~/.local/share/wine-uwp/logs). Remove your name, e-mail address and gamertag first."

@@ -17,6 +17,9 @@ L'AppImage ne contient pas wine-uwp : il doit déjà être installé. Elle deman
   avec Nexus Launcher, un jeu s'obtient ou s'achète sur sa page xbox.com, dans le navigateur ; si xbox.com ne le connaît
   pas, c'est le panier de microsoft.com qui s'ouvre. Ce panier peut aussi s'afficher dans une fenêtre de Carmine
   (`src/shop.c`, avec le WebKitGTK 4.1 du système). Carmine ne lit rien de cette page. Seuls les jeux de la bibliothèque du compte se téléchargent.
+- **Paramètres** : mises à jour de Carmine, de wine-uwp et de DXVK/vkd3d-proton, vérifiées par empreinte, et actualisation
+  des prix. L'ancien wine-uwp (`wine-uwp.previous`) et l'ancien préfixe (`prefix.before-update`) sont gardés, et remis
+  si le nouveau ne fonctionne pas. Tant que le dépôt de Carmine est privé, ses mises à jour passent par `gh`.
 - **Téléchargements** : un à la fois. La pause arrête wine-uwp, qui reprend ensuite aux fichiers déjà complets.
 - **Réglages par jeu** : le `local.env` de chaque jeu est copié dans `~/.config/carmine/games` et remis après une
   réinstallation. Gears of War 4 reçoit d'office ceux dont il a besoin.

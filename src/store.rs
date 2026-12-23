@@ -63,7 +63,7 @@ pub enum Next {
 }
 
 /// A Store id that is safe to put in an address.
-fn is_id(id: &str) -> bool {
+pub fn is_id(id: &str) -> bool {
     id.len() == 12 && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
@@ -158,9 +158,9 @@ pub fn product(p: &Value) -> Option<Product> {
     })
 }
 
-fn get(url: &str, query: &[(&str, &str)], limit: u64) -> Result<Vec<u8>, String> {
+pub fn get(url: &str, query: &[(&str, &str)], limit: u64) -> Result<Vec<u8>, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder().https_only(true).timeout_global(Some(Duration::from_secs(25))).build().into();
-    let response = agent.get(url).query_pairs(query.iter().copied()).call().map_err(|e| e.to_string())?;
+    let response = agent.get(url).header("User-Agent", "Carmine").query_pairs(query.iter().copied()).call().map_err(|e| e.to_string())?;
     let mut data = Vec::new();
     response.into_body().into_reader().take(limit + 1).read_to_end(&mut data).map_err(|e| e.to_string())?;
     if data.len() as u64 > limit { Err("réponse trop grande".into()) } else { Ok(data) }
@@ -238,7 +238,7 @@ pub fn page(p: &Product) -> Option<String> {
 }
 
 /// Describes the products, in the order given, 20 per request. Fails if any request does, so a partial library is never kept.
-fn catalogue(ids: &[String]) -> Result<Vec<Product>, String> {
+pub fn catalogue(ids: &[String]) -> Result<Vec<Product>, String> {
     let batches: Vec<&[String]> = ids.chunks(20).collect();
     let mut all = Vec::new();
     for group in batches.chunks(4) {

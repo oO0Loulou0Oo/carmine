@@ -175,10 +175,31 @@ pub fn apply_settings(family: &str) -> io::Result<()> {
             Err(_) => return Ok(()),
         }
     }
-    if family == GEARS4 && fs::read_to_string(&local)?.contains("dxgi=n") {
-        let from = data_dir().join("ext/d3d-runtime/x86_64-windows");
-        for dll in ["dxgi.dll", "d3d11.dll", "d3d12.dll", "d3d12core.dll"] {
-            fs::copy(from.join(dll), stage.join("GearGame/Binaries/UWP64").join(dll))?;
+    copy_directx()?;
+    Ok(())
+}
+
+const DIRECTX: [&str; 4] = ["dxgi.dll", "d3d11.dll", "d3d12.dll", "d3d12core.dll"];
+
+pub fn directx_dir() -> PathBuf {
+    data_dir().join("ext/d3d-runtime/x86_64-windows")
+}
+
+/// Where Gears of War 4 wants its own copy of the DirectX DLLs, if it is set to use them.
+fn directx_game() -> Option<PathBuf> {
+    let app = installed().into_iter().find(|a| a.family == GEARS4)?;
+    let stage = data_dir().join("stage").join(app.stage);
+    fs::read_to_string(stage.join("local.env")).ok()?.contains("dxgi=n").then(|| stage.join("GearGame/Binaries/UWP64"))
+}
+
+pub fn directx_stale() -> bool {
+    directx_game().is_some_and(|to| DIRECTX.iter().any(|dll| fs::read(directx_dir().join(dll)).ok() != fs::read(to.join(dll)).ok()))
+}
+
+pub fn copy_directx() -> io::Result<()> {
+    if let Some(to) = directx_game() {
+        for dll in DIRECTX {
+            fs::copy(directx_dir().join(dll), to.join(dll))?;
         }
     }
     Ok(())

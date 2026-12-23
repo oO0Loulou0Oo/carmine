@@ -1,5 +1,6 @@
 //! Carmine: the UWP games and apps of a Microsoft account, downloaded and played through wine-uwp.
 mod store;
+mod update;
 mod wine;
 
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
@@ -22,6 +23,10 @@ enum Event {
     /// the shop window closed, or never opened
     ShopClosed(bool),
     NoBrowser,
+    Prices(Result<Vec<Product>, String>),
+    Checked(update::Status),
+    UpdateProgress(String),
+    Updated(Result<String, String>),
     Cover(String, PathBuf),
     Line(u64, String),
     DownloadEnded(u64),
@@ -83,6 +88,28 @@ struct State {
     stopping: bool,
     uninstalling: HashSet<String>,
     shop: Shop,
+    prices: Prices,
+    updates: Vec<update::Status>,
+    checking: usize,
+    updating: Option<(update::Part, String)>,
+}
+
+/// How fresh the prices on show are.
+struct Prices {
+    at: Instant,
+    loading: bool,
+    error: String,
+}
+
+const PRICES_EVERY: Duration = Duration::from_secs(15 * 60);
+
+/// A setting that is on unless its file says otherwise.
+fn setting(name: &str) -> bool {
+    !wine::config_dir().join(format!("no-{name}")).exists()
+}
+fn set_setting(name: &str, on: bool) {
+    let file = wine::config_dir().join(format!("no-{name}"));
+    let _ = if on { std::fs::remove_file(file) } else { std::fs::write(file, "") };
 }
 
 /// The Store page.
@@ -144,6 +171,88 @@ impl State {
     /// In the account's library, or on the disk.
     fn owned(&self, p: &Product) -> bool {
         self.products.iter().any(|o| o.id == p.id) || self.app(p).is_some()
+    }
+
+    /// Asks the Store again for the price of every game Carmine knows.
+    fn refresh_prices(&mut self) {
+        if self.prices.loading {
+            return;
+        }
+        let mut ids: Vec<String> = Vec::new();
+        for p in self.products.iter().chain(&self.shop.products) {
+            if store::is_id(&p.id) && !ids.contains(&p.id) {
+                ids.push(p.id.clone());
+            }
+        }
+        self.prices.loading = true;
+        let tx = self.tx.clone();
+        std::thread::spawn(move || { let _ = tx.send(Event::Prices(store::catalogue(&ids))); });
+    }
+
+    fn check_updates(&mut self) {
+        if self.checking > 0 || self.updating.is_some() {
+            return;
+        }
+        self.checking = update::PARTS.len();
+        for part in update::PARTS {
+            let tx = self.tx.clone();
+            std::thread::spawn(move || { let _ = tx.send(Event::Checked(update::check(part))); });
+        }
+    }
+
+    fn update(&mut self, index: usize) {
+        let Some(part) = self.updates.get(index).filter(|u| u.available).map(|u| u.part) else { return };
+        if self.updating.is_some() || self.checking > 0 {
+            return;
+        }
+        if part != update::Part::Carmine {
+            self.scan();
+            if !self.running.is_empty() || !self.starting.is_empty() || self.active.is_some() || self.stopping
+                || !self.uninstalling.is_empty() || self.ui.unwrap().get_busy() {
+                self.updates[index].note = "Ferme d'abord les jeux et attends la fin des téléchargements".into();
+                return;
+            }
+        }
+        self.updating = Some((part, "Préparation…".into()));
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let progress = { let tx = tx.clone(); move |p| { let _ = tx.send(Event::UpdateProgress(p)); } };
+            let _ = tx.send(Event::Updated(update::update(part, &progress)));
+        });
+    }
+
+    /// wine-uwp is being replaced: nothing may use it meanwhile.
+    fn wine_locked(&self) -> bool {
+        self.updating.as_ref().is_some_and(|(part, _)| *part != update::Part::Carmine)
+    }
+
+    fn render_settings(&self) {
+        let ui = self.ui.unwrap();
+        let rows: Vec<UpdateRow> = update::PARTS.iter().map(|part| {
+            let status = self.updates.iter().find(|u| u.part == *part);
+            let progress = self.updating.as_ref().filter(|(p, _)| p == part).map(|(_, text)| text.as_str());
+            UpdateRow {
+                name: match part {
+                    update::Part::Carmine => "Carmine",
+                    update::Part::Wine => "wine-uwp",
+                    update::Part::DirectX => "DXVK et vkd3d-proton",
+                }.into(),
+                version: status.map(|u| u.installed.as_str()).unwrap_or_default().into(),
+                note: progress.or(status.map(|u| u.note.as_str())).unwrap_or("Vérification…").into(),
+                available: status.is_some_and(|u| u.available) && self.updating.is_none() && self.checking == 0,
+            }
+        }).collect();
+        if ui.get_updates().iter().ne(rows.iter().cloned()) {
+            ui.set_updates(ModelRc::new(VecModel::from(rows)));
+        }
+        ui.set_update_count(self.updates.iter().filter(|u| u.available).count() as i32);
+        ui.set_checking(self.checking > 0 || self.updating.is_some());
+        let minutes = self.prices.at.elapsed().as_secs() / 60;
+        ui.set_prices_note(if self.prices.loading { "Actualisation des prix…".into() }
+            else if !self.prices.error.is_empty() { format!("Prix non actualisés : {}", self.prices.error) }
+            else if minutes == 0 { "Prix actualisés à l'instant".into() }
+            else { format!("Prix actualisés il y a {minutes} min") }.into());
+        ui.set_prices_loading(self.prices.loading);
     }
 
     /// Loads the Store list or search on show, from its start or its next page.
@@ -219,6 +328,9 @@ impl State {
         let ui = self.ui.unwrap();
         if !wine::ready() {
             ui.set_status("wine-uwp n'est pas installé ou pas encore configuré.".into());
+            return;
+        }
+        if self.wine_locked() || ui.get_busy() {
             return;
         }
         ui.set_busy(true);
@@ -306,8 +418,10 @@ impl State {
             return "Dans ta bibliothèque".into();
         }
         match p.support {
-            Support::Uwp if p.size > 0 => size_text(p.size),
-            Support::Uwp => "Téléchargeable".into(),
+            Support::Uwp => {
+                let size = if p.size > 0 { size_text(p.size) } else { "Téléchargeable".into() };
+                p.price.as_ref().map_or(size.clone(), |price| format!("{size}  ·  {}", price.text()))
+            }
             Support::Gdk => "Avec Nexus Launcher".into(),
             Support::None => "Pas de version PC".into(),
         }
@@ -316,6 +430,7 @@ impl State {
     fn shown(&self, p: &Product) -> bool {
         let q = self.query.trim().to_lowercase();
         (q.is_empty() || p.title.to_lowercase().contains(&q)) && match self.filter.as_str() {
+            "settings" => false,
             "installed" => self.app(p).is_some(),
             "apps" => !p.game && p.support == Support::Uwp,
             "other" => p.support != Support::Uwp,
@@ -350,6 +465,7 @@ impl State {
             self.visible = visible;
             self.cards.set_vec(cards);
         }
+        self.render_settings();
         let ui = self.ui.unwrap();
         ui.set_shop_more(self.filter == "store" && self.shop.next.is_some() && !self.shop.loading);
         let index = self.selected.as_ref().and_then(|id| self.visible.iter().position(|v| v == id));
@@ -453,7 +569,7 @@ impl State {
 
     fn next_download(&mut self) {
         // stopping a game ends every Wine program, a download included
-        if self.active.is_some() || self.stopping {
+        if self.active.is_some() || self.stopping || self.wine_locked() {
             return;
         }
         let Some(id) = self.queue.pop_front() else { return };
@@ -564,6 +680,10 @@ impl State {
     }
 
     fn play(&mut self) {
+        if self.wine_locked() {
+            self.ui.unwrap().set_status("wine-uwp se met à jour : réessaie dans un instant.".into());
+            return;
+        }
         let (Some(p), Some(app)) = (self.selected_product(), self.selected_app()) else { return };
         match wine::play(&app.stage, self.ui.unwrap().get_fps()) {
             Ok(child) => {
@@ -594,6 +714,9 @@ impl State {
     }
 
     fn sign_in(&self) {
+        if self.wine_locked() {
+            return;
+        }
         let ui = self.ui.unwrap();
         ui.set_busy(true);
         ui.set_status("Connexion à Microsoft…".into());
@@ -616,6 +739,8 @@ impl State {
             Event::Library(Ok(products)) => {
                 wine::save_library(&products);
                 self.products = products;
+                self.prices.at = Instant::now();
+                self.prices.error.clear();
                 self.add_installed();
                 self.fetch_covers();
                 ui.set_busy(false);
@@ -648,6 +773,39 @@ impl State {
                     Err(e) => status = format!("Magasin indisponible : {e}"),
                 }
                 ui.set_shop_status(status.into());
+            }
+            Event::Prices(result) => {
+                // after a failure too, the next automatic try waits its turn
+                self.prices = Prices { at: Instant::now(), loading: false, error: result.as_ref().err().cloned().unwrap_or_default() };
+                for new in result.into_iter().flatten() {
+                    for p in self.products.iter_mut().chain(&mut self.shop.products).filter(|p| p.id == new.id) {
+                        p.price = new.price.clone();
+                    }
+                }
+            }
+            Event::Checked(status) => {
+                self.checking = self.checking.saturating_sub(1);
+                self.updates.retain(|u| u.part != status.part);
+                self.updates.push(status);
+                self.updates.sort_by_key(|u| u.part as u8);
+            }
+            Event::UpdateProgress(text) => if let Some((_, shown)) = &mut self.updating { *shown = text },
+            Event::Updated(result) => {
+                let Some((part, _)) = self.updating.take() else { return };
+                if let Some(u) = self.updates.iter_mut().find(|u| u.part == part) {
+                    u.available = result.is_err();
+                    u.note = result.clone().unwrap_or_else(|e| format!("Échec : {e}"));
+                }
+                if result.is_ok() && part == update::Part::Wine {
+                    self.updates.retain(|u| u.part == update::Part::Carmine);
+                    self.checking = 2;
+                    for part in [update::Part::Wine, update::Part::DirectX] {
+                        let tx = self.tx.clone();
+                        std::thread::spawn(move || { let _ = tx.send(Event::Checked(update::check(part))); });
+                    }
+                    if let Ok(done) = result { ui.set_status(format!("wine-uwp : {done}.").into()) }
+                }
+                self.next_download();
             }
             Event::NoBrowser => {
                 self.shop.awaited = None;
@@ -716,6 +874,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         running: HashSet::new(), starting: HashMap::new(), games: Vec::new(), queue: VecDeque::new(), active: None, serial: 0,
         errors: HashMap::new(), stopping: false, uninstalling: HashSet::new(),
         shop: Shop { products: Vec::new(), list: "MostPopular".into(), next: None, request: 0, loading: false, typed: None, buying: false, awaited: None },
+        prices: Prices { at: Instant::now(), loading: false, error: String::new() }, updates: Vec::new(), checking: 0, updating: None,
     }));
     {
         let mut s = state.borrow_mut();
@@ -723,6 +882,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         s.add_installed();
         s.fetch_covers();
         s.load_library();
+        ui.set_auto_updates(setting("update-check"));
+        ui.set_auto_prices(setting("price-refresh"));
+        if ui.get_auto_updates() {
+            s.check_updates();
+        }
         s.render();
     }
 
@@ -742,6 +906,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     on!(on_set_filter, |s, f| {
         s.filter = f.to_string();
         s.ui.unwrap().set_filter(f);
+        if s.filter == "settings" && s.updates.is_empty() { s.check_updates() }
         if s.filter == "store" && (s.shop.typed.is_some() || (s.shop.products.is_empty() && !s.shop.loading)) { s.load_shop(false) }
     });
     on!(on_search, |s, q| { s.query = q.to_string(); s.shop.typed = Some(Instant::now()) });
@@ -760,6 +925,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         s.ui.unwrap().set_confirm_text(format!("Supprimer les fichiers de « {} » ? Il faudra le retélécharger pour y rejouer. Tes sauvegardes restent sur le PC.", p.title).into())
     });
     on!(on_confirm, |s, yes| { s.ui.unwrap().set_confirm_text("".into()); if yes { s.uninstall() } });
+    on!(on_check_updates, |s| s.check_updates());
+    on!(on_update, |s, i| s.update(i as usize));
+    on!(on_refresh_prices, |s| s.refresh_prices());
+    ui.on_auto_updates_toggled(|on| set_setting("update-check", on));
+    ui.on_auto_prices_toggled(|on| set_setting("price-refresh", on));
     ui.on_fps_toggled(move |on| {
         let _ = if on { std::fs::write(&fps_file, "") } else { std::fs::remove_file(&fps_file) };
     });
@@ -786,6 +956,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let due = scanned.elapsed() > Duration::from_secs(2);
         if s.filter == "store" && s.shop.typed.is_some_and(|t| t.elapsed() > Duration::from_millis(500)) {
             s.load_shop(false);
+        }
+        if due && s.prices.at.elapsed() > PRICES_EVERY && s.ui.unwrap().get_auto_prices() {
+            s.refresh_prices();
         }
         if events.is_empty() && !due {
             return;

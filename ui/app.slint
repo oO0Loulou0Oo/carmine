@@ -8,6 +8,12 @@ export struct Card {
     installed: bool,
     dimmed: bool,
 }
+export struct UpdateRow {
+    name: string,
+    version: string,
+    note: string,
+    available: bool,
+}
 export struct Detail {
     title: string,
     publisher: string,
@@ -117,12 +123,20 @@ component Check inherits Rectangle {
     Text { x: 32px; text: root.text; color: Theme.text; }
 }
 
+component Section inherits VerticalLayout {
+    in property <string> title;
+    spacing: 10px;
+    alignment: start;
+    Text { text: root.title; color: white; font-size: 18px; font-weight: 700; }
+    @children
+}
+
 export component MainWindow inherits Window {
     title: "Carmine";
     icon: @image-url("icon.svg");
     preferred-width: 1240px;
     preferred-height: 780px;
-    min-width: 1080px;
+    min-width: 1190px;
     min-height: 560px;
     background: @linear-gradient(160deg, #5a0716 0%, #21050b 45%, #0a0304 100%);
     default-font-size: 14px;
@@ -143,6 +157,13 @@ export component MainWindow inherits Window {
     in property <string> shop-section: "MostPopular";
     in property <bool> shop-more;
     in-out property <string> words;
+    in property <[UpdateRow]> updates;
+    in property <int> update-count;
+    in property <bool> checking;
+    in-out property <bool> auto-updates: true;
+    in-out property <bool> auto-prices: true;
+    in property <string> prices-note;
+    in property <bool> prices-loading;
 
     callback select(int);
     callback set-filter(string);
@@ -150,6 +171,11 @@ export component MainWindow inherits Window {
     callback refresh;
     callback shop-list(string);
     callback shop-next;
+    callback check-updates;
+    callback update(int);
+    callback refresh-prices;
+    callback auto-updates-toggled(bool);
+    callback auto-prices-toggled(bool);
     callback buy;
     callback buy-here;
     callback sign-in;
@@ -174,7 +200,7 @@ export component MainWindow inherits Window {
                 Text { text: "CARMINE"; color: white; font-size: 20px; font-weight: 800; letter-spacing: 2px; vertical-alignment: center; }
                 Rectangle { width: 10px; }
                 HorizontalLayout {
-                    for f in [{id: "all", name: "Jeux"}, {id: "installed", name: "Installés"}, {id: "apps", name: "Applications"}, {id: "other", name: "Hors wine-uwp"}, {id: "store", name: "Magasin"}]:
+                    for f in [{id: "all", name: "Jeux"}, {id: "installed", name: "Installés"}, {id: "apps", name: "Applications"}, {id: "other", name: "Hors wine-uwp"}, {id: "store", name: "Magasin"}, {id: "settings", name: root.update-count > 0 ? "Paramètres (" + root.update-count + ")" : "Paramètres"}]:
                         Tab { text: f.name; active: root.filter == f.id; clicked => { root.set-filter(f.id); } }
                 }
                 Rectangle { horizontal-stretch: 1; }
@@ -207,7 +233,46 @@ export component MainWindow inherits Window {
                         Text { text: root.shop-status; color: Theme.muted; vertical-alignment: center; horizontal-alignment: right; overflow: elide; horizontal-stretch: 1; }
                     }
                 }
-                area := ScrollView {
+                if root.filter == "settings": ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    content-height: page.preferred-height;
+                    page := VerticalLayout {
+                        width: min(parent.width, 820px);
+                        alignment: start;
+                        padding: 24px; spacing: 32px;
+                        Section {
+                            title: "Mises à jour";
+                            for u[i] in root.updates: Rectangle {
+                                height: 66px;
+                                background: Theme.card;
+                                if u.available: Rectangle { x: 0; width: 4px; background: Theme.accent; }
+                                HorizontalLayout {
+                                    padding-left: 18px; padding-right: 14px; spacing: 14px;
+                                    VerticalLayout {
+                                        alignment: center; spacing: 4px; horizontal-stretch: 1;
+                                        Text { text: u.name + (u.version == "" ? "" : "  ·  " + u.version); color: white; font-weight: 600; overflow: elide; }
+                                        Text { text: u.note; color: Theme.muted; font-size: 13px; overflow: elide; }
+                                    }
+                                    if u.available: VerticalLayout { alignment: center; Action { height: 38px; text: "Mettre à jour"; clicked => { root.update(i); } } }
+                                }
+                            }
+                            HorizontalLayout { alignment: start; Action { height: 38px; text: "Vérifier maintenant"; filled: false; enabled: !root.checking; clicked => { root.check-updates(); } } }
+                            Check { text: "Vérifier à chaque démarrage"; checked <=> root.auto-updates; toggled => { root.auto-updates-toggled(self.checked); } }
+                        }
+                        Section {
+                            title: "Prix";
+                            Text { text: root.prices-note; color: Theme.muted; }
+                            HorizontalLayout { alignment: start; Action { height: 38px; text: "Actualiser les prix"; filled: false; enabled: !root.prices-loading; clicked => { root.refresh-prices(); } } }
+                            Check { text: "Actualiser les prix toutes les 15 minutes"; checked <=> root.auto-prices; toggled => { root.auto-prices-toggled(self.checked); } }
+                        }
+                        Section {
+                            title: "Jeux";
+                            Check { text: "Afficher les FPS (NVIDIA)"; checked <=> root.fps; toggled => { root.fps-toggled(self.checked); } }
+                        }
+                    }
+                }
+                if root.filter != "settings": area := ScrollView {
                     vertical-stretch: 1;
                     property <int> columns: max(1, floor((self.width - 28px) / 196px));
                     property <length> cell: (self.width - 28px) / columns;

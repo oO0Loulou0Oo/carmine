@@ -13,9 +13,10 @@ L'AppImage ne contient pas wine-uwp : il doit déjà être installé. Elle deman
 - **Bibliothèque** : `src/helper.c` interroge le compte enregistré par wine-uwp (`winexboxauth.dll`), puis le catalogue
   public du Microsoft Store décrit les produits. Cache : `~/.cache/carmine`.
 - **Plus de 100 achats** : wine-uwp ne lit que la première page. `patches/winexboxauth-library-paging.patch` lit tout.
-- **Magasin** : listes et recherche publiques du Microsoft Store. Les rayons ne montrent que les jeux UWP pour PC. Un jeu
-  s'obtient ou s'achète dans le panier officiel de microsoft.com, affiché dans une fenêtre de Carmine (`src/shop.c`, avec le
-  WebKitGTK 4.1 du système) ou, à défaut, dans le navigateur. Carmine ne lit rien de cette page. Seuls les jeux de la bibliothèque du compte se téléchargent.
+- **Magasin** : listes et recherche publiques du Microsoft Store. Les rayons ne montrent que les jeux UWP pour PC. Comme
+  avec Nexus Launcher, un jeu s'obtient ou s'achète sur sa page xbox.com, dans le navigateur ; si xbox.com ne le connaît
+  pas, c'est le panier de microsoft.com qui s'ouvre. Ce panier peut aussi s'afficher dans une fenêtre de Carmine
+  (`src/shop.c`, avec le WebKitGTK 4.1 du système). Carmine ne lit rien de cette page. Seuls les jeux de la bibliothèque du compte se téléchargent.
 - **Téléchargements** : un à la fois. La pause arrête wine-uwp, qui reprend ensuite aux fichiers déjà complets.
 - **Réglages par jeu** : le `local.env` de chaque jeu est copié dans `~/.config/carmine/games` et remis après une
   réinstallation. Gears of War 4 reçoit d'office ceux dont il a besoin.

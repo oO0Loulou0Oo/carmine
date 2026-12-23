@@ -21,6 +21,7 @@ enum Event {
     Store(u64, Result<(Vec<Product>, Option<Next>), String>),
     /// the shop window closed, or never opened
     ShopClosed(bool),
+    NoBrowser,
     Cover(String, PathBuf),
     Line(u64, String),
     DownloadEnded(u64),
@@ -96,6 +97,8 @@ struct Shop {
     typed: Option<Instant>,
     /// the window with Microsoft's cart is open
     buying: bool,
+    /// opened in the browser: look for it in the library when the user comes back
+    awaited: Option<(String, Instant)>,
 }
 
 fn size_text(bytes: u64) -> String {
@@ -117,6 +120,11 @@ fn stage_text(stage: &str) -> String {
         }
     }
     stage.to_owned()
+}
+
+fn open_browser(url: &str) -> bool {
+    std::process::Command::new("xdg-open").arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .status().is_ok_and(|s| s.success())
 }
 
 fn failure_text(last: &str) -> String {
@@ -159,6 +167,30 @@ impl State {
         });
     }
 
+    /// Opens the game's page in the browser, where the user may already be signed in.
+    fn buy_in_browser(&mut self) {
+        let Some(p) = self.selected_product() else { return };
+        self.shop.awaited = Some((p.id.clone(), Instant::now()));
+        self.ui.unwrap().set_status("La page s'ouvre dans ton navigateur. Ta bibliothèque s'actualisera à ton retour ici.".into());
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let Some(url) = store::page(&p) else { return };
+            if !open_browser(&url) {
+                let _ = tx.send(Event::NoBrowser);
+            }
+        });
+    }
+
+    /// The window has the focus again: is the game bought?
+    fn returned(&mut self) {
+        let Some((id, since)) = &self.shop.awaited else { return };
+        if self.products.iter().any(|p| p.id == *id) || since.elapsed() > Duration::from_secs(3600) {
+            self.shop.awaited = None;
+        } else if since.elapsed() > Duration::from_secs(5) && !self.ui.unwrap().get_busy() {
+            self.load_library();
+        }
+    }
+
     /// Opens Microsoft's cart with the game inside Carmine, where the user gets or buys it.
     fn buy(&mut self) {
         let Some(p) = self.selected_product() else { return };
@@ -174,7 +206,7 @@ impl State {
                 .is_ok_and(|s| s.success());
             // no WebKitGTK here: the browser can do it
             if !shown {
-                let _ = std::process::Command::new("xdg-open").arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+                open_browser(&url);
             }
             let _ = tx.send(Event::ShopClosed(shown));
         });
@@ -358,7 +390,7 @@ impl State {
         let owned = self.owned(p);
         let note = if !owned && p.support == Support::Uwp {
             if p.price.is_some() {
-                "Tu valides sur la page officielle de Microsoft, avec le même compte Microsoft que wine-uwp. Vérifie que le panier ne contient que ce que tu veux. Ferme-la ensuite : le jeu apparaîtra dans ta bibliothèque.".into()
+                "La page officielle s'ouvre dans ton navigateur. Utilise le même compte Microsoft que wine-uwp, puis reviens ici : le jeu apparaîtra dans ta bibliothèque. Dans un panier, vérifie qu'il n'y a que ce que tu veux.".into()
             } else {
                 "Le Microsoft Store ne vend plus ce jeu.".into()
             }
@@ -617,6 +649,10 @@ impl State {
                 }
                 ui.set_shop_status(status.into());
             }
+            Event::NoBrowser => {
+                self.shop.awaited = None;
+                ui.set_status("Le navigateur ne s'ouvre pas.".into());
+            }
             Event::ShopClosed(shown) => {
                 self.shop.buying = false;
                 if shown {
@@ -679,7 +715,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cards, selected: None, filter: "all".into(), query: String::new(), installed: Vec::new(), partial: HashSet::new(),
         running: HashSet::new(), starting: HashMap::new(), games: Vec::new(), queue: VecDeque::new(), active: None, serial: 0,
         errors: HashMap::new(), stopping: false, uninstalling: HashSet::new(),
-        shop: Shop { products: Vec::new(), list: "MostPopular".into(), next: None, request: 0, loading: false, typed: None, buying: false },
+        shop: Shop { products: Vec::new(), list: "MostPopular".into(), next: None, request: 0, loading: false, typed: None, buying: false, awaited: None },
     }));
     {
         let mut s = state.borrow_mut();
@@ -711,7 +747,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     on!(on_search, |s, q| { s.query = q.to_string(); s.shop.typed = Some(Instant::now()) });
     on!(on_shop_list, |s, list| { s.shop.list = list.to_string(); s.ui.unwrap().set_shop_section(list); s.load_shop(false) });
     on!(on_shop_next, |s| s.load_shop(true));
-    on!(on_buy, |s| s.buy());
+    on!(on_buy, |s| s.buy_in_browser());
+    on!(on_buy_here, |s| s.buy());
     on!(on_refresh, |s| s.load_library());
     on!(on_sign_in, |s| s.sign_in());
     on!(on_install, |s| s.enqueue());
@@ -727,6 +764,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = if on { std::fs::write(&fps_file, "") } else { std::fs::remove_file(&fps_file) };
     });
 
+    {
+        use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
+        let state = state.clone();
+        ui.window().on_winit_window_event(move |_, event| {
+            if matches!(event, WindowEvent::Focused(true)) {
+                // a callback may be running already; the next focus will do
+                if let Ok(mut s) = state.try_borrow_mut() {
+                    s.returned();
+                }
+            }
+            EventResult::Propagate
+        });
+    }
     let timer = slint::Timer::default();
     let ticking = state.clone();
     let mut scanned = Instant::now();

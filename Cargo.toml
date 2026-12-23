@@ -9,11 +9,12 @@ description = "Downloads and plays the UWP games of a Microsoft account through 
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-slint = "1.18"
+# pinned: "unstable-winit-030" (window focus) may change between releases
+slint = { version = "=1.18.1", features = ["unstable-winit-030"] }
 ureq = "3"
 
 [build-dependencies]
-slint-build = "1.18"
+slint-build = "=1.18.1"
 
 [profile.release]
 strip = true

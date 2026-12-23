@@ -230,6 +230,13 @@ pub fn cart(p: &Product) -> Option<String> {
         .then(|| format!("https://www.microsoft.com/fr-fr/store/buy?pid={}&sid={sku}&crosssell=false", p.id))
 }
 
+/// Where the game is bought in a browser: its Xbox page, or the cart for the many games xbox.com does not list.
+pub fn page(p: &Product) -> Option<String> {
+    let cart = cart(p)?;
+    let page = format!("https://www.xbox.com/fr-FR/games/store/p/{}", p.id);
+    Some(if get(&page, &[], 16 << 20).is_ok() { page } else { cart })
+}
+
 /// Describes the products, in the order given, 20 per request. Fails if any request does, so a partial library is never kept.
 fn catalogue(ids: &[String]) -> Result<Vec<Product>, String> {
     let batches: Vec<&[String]> = ids.chunks(20).collect();

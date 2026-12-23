@@ -151,6 +151,7 @@ export component MainWindow inherits Window {
     callback shop-list(string);
     callback shop-next;
     callback buy;
+    callback buy-here;
     callback sign-in;
     callback install;
     callback pause;
@@ -264,6 +265,7 @@ export component MainWindow inherits Window {
                         if root.detail.can-play: Action { text: "Jouer"; clicked => { root.play(); } }
                         if root.detail.can-stop: Action { text: "Arrêter le jeu"; tint: Theme.danger; clicked => { root.stop(); } }
                         if root.detail.can-buy: Action { text: root.detail.buy-text; clicked => { root.buy(); } }
+                        if root.detail.can-buy: Action { text: "Sans quitter Carmine"; filled: false; clicked => { root.buy-here(); } }
                         if root.detail.can-install: Action { text: "Télécharger"; clicked => { root.install(); } }
                         if root.detail.can-resume: Action { text: "Reprendre le téléchargement"; clicked => { root.install(); } }
                         if root.detail.can-pause: Action { text: "Mettre en pause"; filled: false; clicked => { root.pause(); } }

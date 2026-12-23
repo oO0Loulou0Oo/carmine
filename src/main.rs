@@ -272,7 +272,7 @@ impl State {
         if part != update::Part::Carmine {
             self.scan();
             if !self.running.is_empty() || !self.starting.is_empty() || self.active.is_some() || self.stopping
-                || !self.uninstalling.is_empty() || self.ui.unwrap().get_busy() {
+                || self.nexus_downloading || !self.uninstalling.is_empty() || self.ui.unwrap().get_busy() {
                 self.updates[index].note = tr("Close the games and wait for the downloads to end first", "Ferme d'abord les jeux et attends la fin des téléchargements").into();
                 return;
             }
@@ -287,7 +287,7 @@ impl State {
 
     /// wine-uwp is being replaced: nothing may use it meanwhile.
     fn wine_locked(&self) -> bool {
-        self.updating.as_ref().is_some_and(|(part, _)| *part != update::Part::Carmine)
+        self.updating.as_ref().is_some_and(|(part, _)| matches!(part, update::Part::Wine | update::Part::DirectX))
     }
 
     fn render_settings(&self) {
@@ -300,6 +300,7 @@ impl State {
                     update::Part::Carmine => "Carmine",
                     update::Part::Wine => "wine-uwp",
                     update::Part::DirectX => tr("DXVK and vkd3d-proton", "DXVK et vkd3d-proton"),
+                    update::Part::Xodus => tr("Xodus: backend and runtimes", "Xodus : backend et runtimes"),
                 }.into(),
                 version: status.map(|u| u.installed.as_str()).unwrap_or_default().into(),
                 note: progress.or(status.map(|u| u.note.as_str())).unwrap_or(tr("Checking…", "Vérification…")).into(),
@@ -450,6 +451,10 @@ impl State {
         let Some(p) = self.selected_product() else { return };
         if nexus::program().is_none() {
             open_browser(nexus::DOWNLOAD_PAGE);
+            return;
+        }
+        if nexus::core_busy() {
+            self.ui.unwrap().set_status(tr("Xodus is being checked or updated: try again in a moment.", "Xodus est en cours de vérification ou de mise à jour : réessaie dans un instant.").into());
             return;
         }
         let started = match self.nexus_game(&p).filter(|_| play) {
@@ -1035,14 +1040,19 @@ impl State {
                     u.available = result.is_err();
                     u.note = result.clone().unwrap_or_else(|e| trf!("Failed: {e}", "Échec : {e}"));
                 }
-                if result.is_ok() && part == update::Part::Wine {
-                    self.updates.retain(|u| u.part == update::Part::Carmine);
-                    self.checking = 2;
-                    for part in [update::Part::Wine, update::Part::DirectX] {
+                let again: &[update::Part] = match part {
+                    update::Part::Wine => &[update::Part::Wine, update::Part::DirectX],
+                    update::Part::Xodus => &[update::Part::Xodus],
+                    _ => &[],
+                };
+                if let Some(done) = result.ok().filter(|_| !again.is_empty()) {
+                    self.updates.retain(|u| !again.contains(&u.part));
+                    self.checking = again.len();
+                    for part in again {
                         let tx = self.tx.clone();
-                        std::thread::spawn(move || { let _ = tx.send(Event::Checked(update::check(part))); });
+                        std::thread::spawn(move || { let _ = tx.send(Event::Checked(update::check(*part))); });
                     }
-                    if let Ok(done) = result { ui.set_status(format!("wine-uwp : {done}.").into()) }
+                    ui.set_status(format!("{}: {done}.", if part == update::Part::Wine { "wine-uwp" } else { "Xodus" }).into());
                 }
                 self.next_download();
             }

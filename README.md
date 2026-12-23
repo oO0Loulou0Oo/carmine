@@ -17,9 +17,10 @@ L'AppImage ne contient pas wine-uwp : il doit déjà être installé. Elle deman
   avec Nexus Launcher, un jeu s'obtient ou s'achète sur sa page xbox.com, dans le navigateur ; si xbox.com ne le connaît
   pas, c'est le panier de microsoft.com qui s'ouvre.
   Seuls les jeux de la bibliothèque du compte se téléchargent.
-- **Paramètres** : mises à jour de Carmine, de wine-uwp et de DXVK/vkd3d-proton, vérifiées par empreinte, et actualisation
+- **Paramètres** : mises à jour de Carmine, de wine-uwp, de DXVK/vkd3d-proton et de Xodus, vérifiées par empreinte, et actualisation
   des prix. L'ancien wine-uwp (`wine-uwp.previous`) et l'ancien préfixe (`prefix.before-update`) sont gardés, et remis
   si le nouveau ne fonctionne pas. Tant que le dépôt de Carmine est privé, ses mises à jour passent par `gh`.
+  Le backend et les runtimes de Xodus sont mis à jour par le moteur de Nexus Launcher (`--rust-core`), Nexus étant fermé.
 - **Filtres** : type (jeux par défaut), état, genre, moteur et tri, dans un seul onglet Bibliothèque.
 - **Téléchargements** : toujours un à la fois, dans une liste d'attente qu'on peut réordonner et qui reprend au prochain
   démarrage. La pause arrête wine-uwp, qui reprend ensuite aux fichiers déjà complets.

@@ -134,9 +134,22 @@ pub fn install(id: &str) -> Command {
     cmd
 }
 
+/// Without XAUTHORITY no game can open a window, and it is missing when Carmine is not started from the desktop's menu.
+fn x_authority() -> Option<String> {
+    if std::env::var_os("XAUTHORITY").is_some() {
+        return None;
+    }
+    let out = Command::new("systemctl").args(["--user", "show-environment"]).stdin(Stdio::null()).output().ok()?;
+    let text = String::from_utf8(out.stdout).ok()?;
+    text.lines().find_map(|l| l.strip_prefix("XAUTHORITY=")).filter(|f| Path::new(f).is_file()).map(str::to_owned)
+}
+
 pub fn play(stage: &str, fps: bool) -> io::Result<std::process::Child> {
     let mut cmd = Command::new(program());
     cmd.args(["run", stage]).env("WINEDEBUG", "err+all,fixme-all");
+    if let Some(file) = x_authority() {
+        cmd.env("XAUTHORITY", file);
+    }
     if Path::new(NVIDIA_ICD).is_file() {
         cmd.env("VK_DRIVER_FILES", NVIDIA_ICD).env("__NV_PRIME_RENDER_OFFLOAD", "1").env("__GLX_VENDOR_LIBRARY_NAME", "nvidia");
         if fps {

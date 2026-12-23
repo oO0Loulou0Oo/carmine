@@ -420,7 +420,7 @@ impl State {
         match p.support {
             Support::Uwp => {
                 let size = if p.size > 0 { size_text(p.size) } else { "Téléchargeable".into() };
-                p.price.as_ref().map_or(size.clone(), |price| format!("{size}  ·  {}", price.text()))
+                p.price.as_ref().filter(|_| self.filter == "apps").map_or(size.clone(), |price| format!("{size}  ·  {}", price.text()))
             }
             Support::Gdk => "Avec Nexus Launcher".into(),
             Support::None => "Pas de version PC".into(),

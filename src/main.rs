@@ -22,8 +22,6 @@ enum Event {
     Library(Result<Vec<Product>, LibraryError>),
     /// the request it answers, and what it found
     Store(u64, Result<(Vec<Product>, Option<Next>), String>),
-    /// the shop window closed, or never opened
-    ShopClosed(bool),
     NoBrowser,
     Prices(Result<Vec<Product>, String>),
     Checked(update::Status),
@@ -160,8 +158,6 @@ struct Shop {
     loading: bool,
     /// search words changed: ask once typing pauses
     typed: Option<Instant>,
-    /// the window with Microsoft's cart is open
-    buying: bool,
     /// opened in the browser: look for it in the library when the user comes back
     awaited: Option<(String, Instant)>,
 }
@@ -346,26 +342,6 @@ impl State {
         }
     }
 
-    /// Opens Microsoft's cart with the game inside Carmine, where the user gets or buys it.
-    fn buy(&mut self) {
-        let Some(p) = self.selected_product() else { return };
-        let Some(url) = store::cart(&p) else { return };
-        if self.shop.buying {
-            return;
-        }
-        self.shop.buying = true;
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            let shown = wine::shop(&url, &p.title)
-                .and_then(|mut c| c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status())
-                .is_ok_and(|s| s.success());
-            // no WebKitGTK here: the browser can do it
-            if !shown {
-                open_browser(&url);
-            }
-            let _ = tx.send(Event::ShopClosed(shown));
-        });
-    }
     fn app(&self, p: &Product) -> Option<&wine::Installed> {
         self.installed.iter().find(|a| !a.family.is_empty() && a.family == p.family)
     }
@@ -683,7 +659,7 @@ impl State {
             note: note.into(),
             cover: cover.cloned().unwrap_or_default(),
             has_cover: cover.is_some(),
-            can_buy: !owned && !self.shop.buying && store::cart(p).is_some(),
+            can_buy: !owned && store::cart(p).is_some(),
             buy_text: match &p.price {
                 Some(price) if price.now > 0.0 => "Acheter",
                 _ => "Obtenir gratuitement",
@@ -987,14 +963,6 @@ impl State {
                 self.shop.awaited = None;
                 ui.set_status("Le navigateur ne s'ouvre pas.".into());
             }
-            Event::ShopClosed(shown) => {
-                self.shop.buying = false;
-                if shown {
-                    self.load_library();
-                } else {
-                    ui.set_status("La page de Microsoft s'est ouverte dans ton navigateur. Clique ensuite sur « Actualiser ».".into());
-                }
-            }
             Event::Cover(id, file) => match Image::load_from_path(&file) {
                 Ok(image) => { self.covers.insert(id, image); }
                 Err(_) => { let _ = std::fs::remove_file(file); }
@@ -1049,7 +1017,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cards, selected: None, filter: "library".into(), query: String::new(), installed: Vec::new(), partial: HashSet::new(),
         running: HashSet::new(), starting: HashMap::new(), games: Vec::new(), queue: VecDeque::new(), active: None, serial: 0,
         errors: HashMap::new(), stopping: false, uninstalling: HashSet::new(),
-        shop: Shop { products: Vec::new(), list: "MostPopular".into(), next: None, request: 0, loading: false, typed: None, buying: false, awaited: None },
+        shop: Shop { products: Vec::new(), list: "MostPopular".into(), next: None, request: 0, loading: false, typed: None, awaited: None },
         filters: Filters::default(), genres: Vec::new(), saved_queue: Vec::new(), paused: HashSet::new(),
         prices: Prices { at: Instant::now(), loading: false, error: String::new() }, updates: Vec::new(), checking: 0, updating: None,
     }));
@@ -1094,7 +1062,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     on!(on_shop_list, |s, list| { s.shop.list = list.to_string(); s.ui.unwrap().set_shop_section(list); s.load_shop(false) });
     on!(on_shop_next, |s| s.load_shop(true));
     on!(on_buy, |s| s.buy_in_browser());
-    on!(on_buy_here, |s| s.buy());
     on!(on_refresh, |s| s.load_library());
     on!(on_sign_in, |s| s.sign_in());
     on!(on_install, |s| if let Some(id) = s.selected.clone() { s.enqueue(&id) });

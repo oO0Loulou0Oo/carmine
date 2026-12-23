@@ -35,5 +35,6 @@ ln -s usr/share/applications/carmine.desktop "$app/carmine.desktop"
 # file managers want a real PNG here, not a link to an SVG
 cp packaging/icons/256.png "$app/carmine.png"
 cp packaging/icons/256.png "$app/.DirIcon"
+install -Dm644 ui/icons/LICENSE "$app/usr/share/licenses/papicons/LICENSE"
 ARCH=x86_64 "$cache/appimagetool" --appimage-extract-and-run --no-appstream --runtime-file "$cache/runtime" "$app" "$cache/Carmine.AppImage"
 mv -f "$cache/Carmine.AppImage" dist/Carmine-x86_64.AppImage

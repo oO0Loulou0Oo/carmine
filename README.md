@@ -5,7 +5,7 @@ Tout passe par la commande `wine-uwp` ([designgears/wine-uwp](https://github.com
 
     ./build-appimage.sh   # dist/Carmine-x86_64.AppImage (docker et curl)
     ./install.sh          # la copie dans ~/Applications et l'ajoute au menu
-    cargo test            # cargo, clang, lld, llvm et webkit2gtk-4.1 sont nécessaires
+    cargo test            # cargo, clang, lld et llvm sont nécessaires
 
 L'AppImage ne contient pas wine-uwp : il doit déjà être installé. Elle demande glibc 2.35 ou plus récent
 (Debian 12, Ubuntu 22.04).
@@ -15,8 +15,8 @@ L'AppImage ne contient pas wine-uwp : il doit déjà être installé. Elle deman
 - **Plus de 100 achats** : wine-uwp ne lit que la première page. `patches/winexboxauth-library-paging.patch` lit tout.
 - **Magasin** : listes et recherche publiques du Microsoft Store. Les rayons ne montrent que les jeux UWP pour PC. Comme
   avec Nexus Launcher, un jeu s'obtient ou s'achète sur sa page xbox.com, dans le navigateur ; si xbox.com ne le connaît
-  pas, c'est le panier de microsoft.com qui s'ouvre. Ce panier peut aussi s'afficher dans une fenêtre de Carmine
-  (`src/shop.c`, avec le WebKitGTK 4.1 du système). Carmine ne lit rien de cette page. Seuls les jeux de la bibliothèque du compte se téléchargent.
+  pas, c'est le panier de microsoft.com qui s'ouvre.
+  Seuls les jeux de la bibliothèque du compte se téléchargent.
 - **Paramètres** : mises à jour de Carmine, de wine-uwp et de DXVK/vkd3d-proton, vérifiées par empreinte, et actualisation
   des prix. L'ancien wine-uwp (`wine-uwp.previous`) et l'ancien préfixe (`prefix.before-update`) sont gardés, et remis
   si le nouveau ne fonctionne pas. Tant que le dépôt de Carmine est privé, ses mises à jour passent par `gh`.
@@ -29,3 +29,4 @@ L'AppImage ne contient pas wine-uwp : il doit déjà être installé. Elle deman
 - `WINE_UWP` (commande) et `WINE_UWP_DATA` (données) changent les emplacements par défaut.
 
 Projet indépendant, sans lien avec Microsoft ni Xbox. Interface faite avec [Slint](https://slint.dev).
+Icônes : [Papicons](https://github.com/PapillonApp/papicons), licence MIT (`ui/icons/LICENSE`).

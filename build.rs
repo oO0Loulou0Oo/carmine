@@ -18,19 +18,9 @@ fn build_helper(out: &Path) {
     run(Command::new("lld-link").args(["/subsystem:console", "/entry:start"]).arg(flag("out", &exe)).arg(&obj).arg(&lib));
 }
 
-/// The window for Microsoft's cart, linked to the system's WebKitGTK.
-fn build_shop(out: &Path) {
-    let flags = Command::new("pkg-config").args(["--cflags", "--libs", "webkit2gtk-4.1"]).output().expect("pkg-config is needed");
-    assert!(flags.status.success(), "webkit2gtk-4.1 is needed: {}", String::from_utf8_lossy(&flags.stderr));
-    let flags = String::from_utf8(flags.stdout).unwrap();
-    run(Command::new("clang").args(["-O2", "-Wall", "-Werror", "src/shop.c", "-o"]).arg(out.join("shop")).args(flags.split_whitespace()));
-}
-
 fn main() {
     println!("cargo:rerun-if-changed=src/helper.c");
-    println!("cargo:rerun-if-changed=src/shop.c");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     build_helper(&out);
-    build_shop(&out);
     slint_build::compile("ui/app.slint").unwrap();
 }

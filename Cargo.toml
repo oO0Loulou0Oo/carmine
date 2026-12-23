@@ -1,6 +1,6 @@
 [package]
 name = "carmine"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "LGPL-2.1-or-later"
 description = "Downloads and plays the UWP games of a Microsoft account through wine-uwp"

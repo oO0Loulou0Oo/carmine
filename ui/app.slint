@@ -54,14 +54,21 @@ global Theme {
     out property <color> danger: #a85400;
 }
 
+component Icon inherits Image {
+    width: 18px; height: 18px;
+    colorize: white;
+    image-fit: contain;
+}
+
 component Action inherits Rectangle {
     in property <string> text;
+    in property <image> icon;
     in property <color> tint: Theme.accent;
     in property <bool> filled: true;
     in property <bool> enabled: true;
     callback clicked;
     height: 42px;
-    min-width: label.preferred-width + 32px;
+    min-width: face.preferred-width + 32px;
     opacity: enabled ? 1 : 0.45;
     border-width: scope.has-focus || ta.has-hover ? 2px : filled ? 0px : 1px;
     border-color: scope.has-focus || ta.has-hover ? white : Theme.line;
@@ -78,7 +85,11 @@ component Action inherits Rectangle {
         }
     }
     ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
-    label := Text { text: root.text; color: white; font-size: 14px; font-weight: 600; }
+    face := HorizontalLayout {
+        alignment: center; spacing: 8px;
+        if root.icon.width > 0: VerticalLayout { alignment: center; Icon { source: root.icon; width: 16px; height: 16px; } }
+        Text { text: root.text; color: white; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+    }
 }
 
 component Tab inherits Rectangle {
@@ -96,15 +107,48 @@ component Tab inherits Rectangle {
     if active: Rectangle { x: 0; y: parent.height - 4px; width: 100%; height: 4px; background: white; }
 }
 
+/// An entry of the menu on the left.
+component MenuItem inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <int> count;
+    in property <bool> active;
+    callback clicked;
+    height: 46px;
+    background: active ? #ffffff24 : ta.has-hover ? #ffffff12 : transparent;
+    border-width: scope.has-focus ? 2px : 0px;
+    border-color: white;
+    accessible-role: tab;
+    accessible-label: count > 0 ? text + " (" + count + ")" : text;
+    accessible-item-selected: active;
+    accessible-action-default => { root.clicked(); }
+    scope := FocusScope { key-pressed(e) => { if (e.text == Key.Return || e.text == " ") { root.clicked(); return accept; } reject } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    if active: Rectangle { x: 0; width: 4px; height: 100%; background: white; }
+    HorizontalLayout {
+        padding-left: 20px; padding-right: 14px; spacing: 14px;
+        VerticalLayout { alignment: center; Icon { source: root.icon; width: 20px; height: 20px; opacity: root.active ? 1 : 0.8; } }
+        Text { text: root.text; color: root.active ? white : #f0ccd2; font-weight: root.active ? 700 : 400; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+        if root.count > 0: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 20px; width: max(20px, number.preferred-width + 10px); background: white;
+                number := Text { text: root.count; color: #8a0a20; font-size: 12px; font-weight: 700; }
+            }
+        }
+    }
+}
+
 component Search inherits Rectangle {
     callback edited(string);
-    width: 220px; height: 38px;
+    height: 38px;
     background: #00000060;
     border-width: input.has-focus ? 2px : 1px;
     border-color: input.has-focus ? white : #ffffff50;
-    if input.text == "": Text { x: 12px; text: "Rechercher"; color: #e0b8be; }
+    if input.text == "": Text { x: 40px; text: "Rechercher"; color: #e0b8be; }
+    Icon { x: 13px; width: 16px; height: 16px; source: @image-url("icons/search.svg"); opacity: 0.8; }
     input := TextInput {
-        x: 12px; width: parent.width - 24px; height: 100%;
+        x: 40px; width: parent.width - 52px; height: 100%;
         vertical-alignment: center; single-line: true; color: white; font-size: 14px;
         selection-background-color: Theme.accent;
         accessible-role: text-input; accessible-label: "Rechercher";
@@ -195,7 +239,7 @@ component Section inherits VerticalLayout {
 export component MainWindow inherits Window {
     title: "Carmine";
     icon: @image-url("icon.svg");
-    preferred-width: 1240px;
+    preferred-width: 1280px;
     preferred-height: 780px;
     min-width: 1190px;
     min-height: 560px;
@@ -254,7 +298,6 @@ export component MainWindow inherits Window {
     callback auto-updates-toggled(bool);
     callback auto-prices-toggled(bool);
     callback buy;
-    callback buy-here;
     callback sign-in;
     callback install;
     callback pause;
@@ -267,28 +310,35 @@ export component MainWindow inherits Window {
 
     init => { Palette.color-scheme = ColorScheme.dark; }
 
-    VerticalLayout {
-        Rectangle {
-            height: 64px;
-            background: @linear-gradient(90deg, #c8102e 0%, #8a0a20 60%, #5a0716 100%);
+    HorizontalLayout {
+      Rectangle {
+        width: 236px;
+        background: @linear-gradient(180deg, #c8102e 0%, #8a0a20 55%, #4a0612 100%);
+        VerticalLayout {
+            alignment: start;
             HorizontalLayout {
-                padding-left: 20px; padding-right: 20px; spacing: 10px;
+                height: 76px; padding-left: 18px; spacing: 11px;
                 VerticalLayout { alignment: center; Image { source: @image-url("icon.svg"); width: 34px; height: 34px; } }
                 Text { text: "CARMINE"; color: white; font-size: 20px; font-weight: 800; letter-spacing: 2px; vertical-alignment: center; }
-                Rectangle { width: 10px; }
-                HorizontalLayout {
-                    for f in [
-                        {id: "library", name: "Bibliothèque"},
-                        {id: "downloads", name: root.download-count > 0 ? "Téléchargements (" + root.download-count + ")" : "Téléchargements"},
-                        {id: "store", name: "Magasin"},
-                        {id: "settings", name: root.update-count > 0 ? "Paramètres (" + root.update-count + ")" : "Paramètres"},
-                    ]:
-                        Tab { text: f.name; active: root.filter == f.id; clicked => { root.set-filter(f.id); } }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                VerticalLayout { alignment: center; Search { edited(t) => { root.words = t; root.search(t); } } }
+            }
+            MenuItem { text: "Bibliothèque"; icon: @image-url("icons/vertical-grid.svg"); active: root.filter == "library"; clicked => { root.set-filter("library"); } }
+            MenuItem { text: "Téléchargements"; icon: @image-url("icons/download.svg"); count: root.download-count; active: root.filter == "downloads"; clicked => { root.set-filter("downloads"); } }
+            MenuItem { text: "Magasin"; icon: @image-url("icons/bag.svg"); active: root.filter == "store"; clicked => { root.set-filter("store"); } }
+            MenuItem { text: "Paramètres"; icon: @image-url("icons/gears.svg"); count: root.update-count; active: root.filter == "settings"; clicked => { root.set-filter("settings"); } }
+        }
+      }
+      VerticalLayout {
+        horizontal-stretch: 1;
+        Rectangle {
+            height: 64px;
+            background: #00000038;
+            HorizontalLayout {
+                padding-left: 20px; padding-right: 20px; spacing: 10px;
+                VerticalLayout { alignment: center; width: 340px; Search { edited(t) => { root.words = t; root.search(t); } } }
                 VerticalLayout { alignment: center; Action { height: 38px; text: "Actualiser"; filled: false; enabled: !root.busy; clicked => { root.refresh(); } } }
+                Rectangle { horizontal-stretch: 1; }
                 if root.account != "": HorizontalLayout {
+                    horizontal-stretch: 0;
                     spacing: 10px; padding-left: 8px;
                     accessible-role: text;
                     accessible-label: "Compte connecté : " + root.account;
@@ -298,11 +348,25 @@ export component MainWindow inherits Window {
                             width: 38px; height: 38px; background: Theme.panel;
                             border-width: 1px; border-color: white;
                             if root.has-account-picture: Image { x: 1px; y: 1px; width: 36px; height: 36px; source: root.account-picture; image-fit: cover; }
-                            if !root.has-account-picture: Text { text: root.account.character-count > 0 ? "●" : ""; color: white; }
+                            if !root.has-account-picture: Icon { source: @image-url("icons/user.svg"); }
                         }
                     }
-                    Text { text: root.account; color: white; font-weight: 600; vertical-alignment: center; overflow: elide; max-width: 150px; }
+                    Text { text: root.account; color: white; font-weight: 600; vertical-alignment: center; overflow: elide; width: min(self.preferred-width, 150px); }
                 }
+            }
+        }
+        if root.filter == "library": Rectangle {
+            height: 56px;
+            HorizontalLayout {
+                padding-left: 19px; padding-right: 20px; padding-top: 14px; padding-bottom: 6px; spacing: 8px;
+                VerticalLayout { alignment: center; Icon { source: @image-url("icons/filter.svg"); opacity: 0.8; } }
+                Choice { label: "Type"; options: ["Jeux", "Applications", "Tout"]; current: root.filter-kind; chosen(i) => { root.filter-by("kind", i); } }
+                Choice { label: "État"; options: ["Tous", "Installés", "Non installés"]; current: root.filter-state; chosen(i) => { root.filter-by("state", i); } }
+                Choice { label: "Genre"; options: root.genres; current: root.filter-genre; chosen(i) => { root.filter-by("genre", i); } }
+                Choice { label: "Pour"; options: ["Carmine", "Nexus Launcher", "Pas sur PC", "Tout"]; current: root.filter-source; chosen(i) => { root.filter-by("source", i); } }
+                Choice { label: "Tri"; options: ["Nom", "Taille", "Installés d'abord"]; current: root.filter-sort; chosen(i) => { root.filter-by("sort", i); } }
+                if root.filtered: Action { height: 36px; text: "Effacer"; icon: @image-url("icons/cross.svg"); filled: false; clicked => { root.filter-by("reset", 0); } }
+                Text { text: root.cards.length + (root.cards.length > 1 ? " titres" : " titre"); color: Theme.muted; vertical-alignment: center; horizontal-alignment: right; horizontal-stretch: 1; overflow: elide; }
             }
         }
         HorizontalLayout {
@@ -314,20 +378,7 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         padding-left: 20px; padding-right: 20px; spacing: 10px;
                         Text { text: root.status; color: Theme.muted; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                        if root.signed-out && !root.busy: VerticalLayout { alignment: center; Action { height: 34px; text: "Se connecter"; clicked => { root.sign-in(); } } }
-                    }
-                }
-                if root.filter == "library": Rectangle {
-                    height: 56px;
-                    HorizontalLayout {
-                        padding-left: 19px; padding-right: 20px; padding-top: 14px; padding-bottom: 6px; spacing: 8px;
-                        Choice { label: "Type"; options: ["Jeux", "Applications", "Tout"]; current: root.filter-kind; chosen(i) => { root.filter-by("kind", i); } }
-                        Choice { label: "État"; options: ["Tous", "Installés", "Non installés"]; current: root.filter-state; chosen(i) => { root.filter-by("state", i); } }
-                        Choice { label: "Genre"; options: root.genres; current: root.filter-genre; chosen(i) => { root.filter-by("genre", i); } }
-                        Choice { label: "Pour"; options: ["Carmine", "Nexus Launcher", "Pas sur PC", "Tout"]; current: root.filter-source; chosen(i) => { root.filter-by("source", i); } }
-                        Choice { label: "Tri"; options: ["Nom", "Taille", "Installés d'abord"]; current: root.filter-sort; chosen(i) => { root.filter-by("sort", i); } }
-                        if root.filtered: Action { height: 36px; text: "Effacer"; filled: false; clicked => { root.filter-by("reset", 0); } }
-                        Text { text: root.cards.length + (root.cards.length > 1 ? " titres" : " titre"); color: Theme.muted; vertical-alignment: center; horizontal-alignment: right; horizontal-stretch: 1; overflow: elide; }
+                        if root.signed-out && !root.busy: VerticalLayout { alignment: center; Action { height: 34px; text: "Se connecter"; icon: @image-url("icons/login.svg"); clicked => { root.sign-in(); } } }
                     }
                 }
                 if root.filter == "downloads": ScrollView {
@@ -359,10 +410,10 @@ export component MainWindow inherits Window {
                                     alignment: center;
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        if d.kind == "queued" && !d.first: Action { height: 36px; text: "Monter"; filled: false; clicked => { root.queue-move(d.id, -1); } }
-                                        if d.kind == "queued" && !d.last: Action { height: 36px; text: "Descendre"; filled: false; clicked => { root.queue-move(d.id, 1); } }
-                                        if d.kind == "active": Action { height: 36px; text: "Pause"; filled: false; clicked => { root.pause(); } }
-                                        if d.kind == "paused": Action { height: 36px; text: "Reprendre"; clicked => { root.queue-resume(d.id); } }
+                                        if d.kind == "queued" && !d.first: Action { height: 36px; text: "Monter"; icon: @image-url("icons/arrow-up.svg"); filled: false; clicked => { root.queue-move(d.id, -1); } }
+                                        if d.kind == "queued" && !d.last: Action { height: 36px; text: "Descendre"; icon: @image-url("icons/arrow-down.svg"); filled: false; clicked => { root.queue-move(d.id, 1); } }
+                                        if d.kind == "active": Action { height: 36px; text: "Pause"; icon: @image-url("icons/pause.svg"); filled: false; clicked => { root.pause(); } }
+                                        if d.kind == "paused": Action { height: 36px; text: "Reprendre"; icon: @image-url("icons/play.svg"); clicked => { root.queue-resume(d.id); } }
                                         if d.kind == "failed": Action { height: 36px; text: "Réessayer"; clicked => { root.queue-resume(d.id); } }
                                         Action { height: 36px; text: d.kind == "queued" || d.kind == "failed" ? "Retirer" : "Annuler"; filled: false; clicked => { root.queue-cancel(d.id); } }
                                     }
@@ -405,7 +456,7 @@ export component MainWindow inherits Window {
                                         Text { text: u.name + (u.version == "" ? "" : "  ·  " + u.version); color: white; font-weight: 600; overflow: elide; }
                                         Text { text: u.note; color: Theme.muted; font-size: 13px; overflow: elide; }
                                     }
-                                    if u.available: VerticalLayout { alignment: center; Action { height: 38px; text: "Mettre à jour"; clicked => { root.update(i); } } }
+                                    if u.available: VerticalLayout { alignment: center; Action { height: 38px; text: "Mettre à jour"; icon: @image-url("icons/download.svg"); clicked => { root.update(i); } } }
                                 }
                             }
                             HorizontalLayout { alignment: start; Action { height: 38px; text: "Vérifier maintenant"; filled: false; enabled: !root.checking; clicked => { root.check-updates(); } } }
@@ -478,18 +529,17 @@ export component MainWindow inherits Window {
                         Text { text: root.detail.title; color: Theme.text; font-size: 20px; font-weight: 700; wrap: word-wrap; }
                         Text { text: root.detail.publisher; color: Theme.muted; wrap: word-wrap; }
                         Text { text: root.detail.info; color: Theme.text; wrap: word-wrap; }
-                        if root.detail.can-play: Action { text: "Jouer"; clicked => { root.play(); } }
-                        if root.detail.can-stop: Action { text: "Arrêter le jeu"; tint: Theme.danger; clicked => { root.stop(); } }
-                        if root.detail.can-buy: Action { text: root.detail.buy-text; clicked => { root.buy(); } }
-                        if root.detail.can-buy: Action { text: "Sans quitter Carmine"; filled: false; clicked => { root.buy-here(); } }
-                        if root.detail.can-install: Action { text: "Télécharger"; clicked => { root.install(); } }
-                        if root.detail.can-resume: Action { text: "Reprendre le téléchargement"; clicked => { root.install(); } }
-                        if root.detail.can-pause: Action { text: "Mettre en pause"; filled: false; clicked => { root.pause(); } }
-                        if root.detail.can-cancel: Action { text: "Annuler le téléchargement"; filled: false; clicked => { root.cancel(); } }
+                        if root.detail.can-play: Action { text: "Jouer"; icon: @image-url("icons/play.svg"); clicked => { root.play(); } }
+                        if root.detail.can-stop: Action { text: "Arrêter le jeu"; icon: @image-url("icons/stop.svg"); tint: Theme.danger; clicked => { root.stop(); } }
+                        if root.detail.can-buy: Action { text: root.detail.buy-text; icon: @image-url("icons/external-link.svg"); clicked => { root.buy(); } }
+                        if root.detail.can-install: Action { text: "Télécharger"; icon: @image-url("icons/download.svg"); clicked => { root.install(); } }
+                        if root.detail.can-resume: Action { text: "Reprendre le téléchargement"; icon: @image-url("icons/play.svg"); clicked => { root.install(); } }
+                        if root.detail.can-pause: Action { text: "Mettre en pause"; icon: @image-url("icons/pause.svg"); filled: false; clicked => { root.pause(); } }
+                        if root.detail.can-cancel: Action { text: "Annuler le téléchargement"; icon: @image-url("icons/cross.svg"); filled: false; clicked => { root.cancel(); } }
                         if root.detail.can-play: Check { text: "Afficher les FPS (NVIDIA)"; checked <=> root.fps; toggled => { root.fps-toggled(self.checked); } }
                         if root.detail.note != "": Text { text: root.detail.note; color: #ffb950; wrap: word-wrap; font-size: 13px; }
                         Text { text: root.detail.description; color: Theme.muted; wrap: word-wrap; font-size: 13px; }
-                        if root.detail.can-uninstall: Action { text: "Désinstaller"; filled: false; clicked => { root.ask-uninstall(); } }
+                        if root.detail.can-uninstall: Action { text: "Désinstaller"; icon: @image-url("icons/trash.svg"); filled: false; clicked => { root.ask-uninstall(); } }
                     }
                 }
             }
@@ -506,6 +556,7 @@ export component MainWindow inherits Window {
                 Text { text: root.dl-text; color: Theme.muted; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
             }
         }
+      }
     }
 
     if root.confirm-text != "": Rectangle {
@@ -520,7 +571,7 @@ export component MainWindow inherits Window {
                 HorizontalLayout {
                     spacing: 12px;
                     Action { text: "Garder"; filled: false; horizontal-stretch: 1; clicked => { root.confirm(false); } }
-                    Action { text: "Supprimer"; tint: Theme.danger; horizontal-stretch: 1; clicked => { root.confirm(true); } }
+                    Action { text: "Supprimer"; icon: @image-url("icons/trash.svg"); tint: Theme.danger; horizontal-stretch: 1; clicked => { root.confirm(true); } }
                 }
             }
         }

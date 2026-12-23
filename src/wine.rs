@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const HELPER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/helper.exe"));
-const SHOP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shop"));
 const NVIDIA_ICD: &str = "/usr/share/vulkan/icd.d/nvidia_icd.json";
 const GEARS4: &str = "Microsoft.SpartaUWP_8wekyb3d8bbwe";
 /// Gears of War 4 hangs in full screen without these (wine-uwp pull request 15).
@@ -109,13 +108,6 @@ fn unpack(name: &str, program: &[u8]) -> io::Result<PathBuf> {
         fs::rename(part, &exe)?;
     }
     Ok(exe)
-}
-
-/// The window that shows Microsoft's cart.
-pub fn shop(url: &str, title: &str) -> io::Result<Command> {
-    let mut cmd = Command::new(unpack("shop", SHOP)?);
-    cmd.args([url, title]).arg(xdg("XDG_DATA_HOME", ".local/share").join("carmine/web"));
-    Ok(cmd)
 }
 
 pub fn helper(sign_in: bool) -> io::Result<Command> {

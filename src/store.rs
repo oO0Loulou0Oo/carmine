@@ -10,8 +10,8 @@ use std::time::Duration;
 pub enum Support {
     /// An appx/msix package for PCs: wine-uwp can download it.
     Uwp,
-    /// Only an MSIXVC package for PCs: a game for Nexus Launcher.
-    Gdk,
+    /// Only an MSIXVC package for PCs, which wine-uwp cannot run.
+    Other,
     /// Nothing for a PC.
     None,
 }
@@ -201,7 +201,7 @@ pub fn product(p: &Value) -> Option<Product> {
         game: p["ProductType"] == "Game",
         family,
         size,
-        support: if uwp { Support::Uwp } else if gdk { Support::Gdk } else { Support::None },
+        support: if uwp { Support::Uwp } else if gdk { Support::Other } else { Support::None },
         art: art(&local["Images"]),
         genre: text(&p["Properties"]["Category"]),
         price: price(p),
@@ -266,7 +266,7 @@ pub fn browse(list: &str, from: Next) -> Result<(Vec<Product>, Option<Next>), St
     Ok((found, Some(Next::Page(first + 5))))
 }
 
-/// PC games matching the words, those for Nexus Launcher included so a known title is never just missing.
+/// PC games matching the words, those Carmine cannot run included so a known title is never just missing.
 pub fn search(words: &str, from: Option<Next>) -> Result<(Vec<Product>, Option<Next>), String> {
     let mut query = vec![("query", words)];
     if let Some(Next::Cursor(c)) = &from {
@@ -390,7 +390,7 @@ mod tests {
         assert_eq!((p.support, p.size, p.id.as_str()), (Support::Uwp, 5, "9NBLGGH4PBBM"));
         assert!(p.art.starts_with("https://store-images.s-microsoft.com/"));
         let of = |f, pf, a| product(&entry(json!([package(f, pf, a, 1)]))).unwrap().support;
-        assert_eq!(of("MSIXVC", "Windows.Desktop", "x64"), Support::Gdk);
+        assert_eq!(of("MSIXVC", "Windows.Desktop", "x64"), Support::Other);
         assert_eq!(of("EAppxBundle", "Windows.Xbox", "x64"), Support::None);
         assert_eq!(of("Appx", "Windows.Universal", "arm"), Support::None);
     }

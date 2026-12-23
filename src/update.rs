@@ -1,6 +1,6 @@
-//! Keeps Carmine, wine-uwp, the DirectX libraries and Xodus up to date.
+//! Keeps Carmine, wine-uwp and the DirectX libraries up to date.
 use crate::lang::{tr, trf};
-use crate::{nexus, store, wine};
+use crate::{store, wine};
 use serde_json::Value;
 use std::fs;
 use std::io::{Read, Write};
@@ -17,10 +17,8 @@ pub enum Part {
     Carmine,
     Wine,
     DirectX,
-    /// Nexus Launcher with its backend and runtimes
-    Xodus,
 }
-pub const PARTS: [Part; 4] = [Part::Carmine, Part::Wine, Part::DirectX, Part::Xodus];
+pub const PARTS: [Part; 3] = [Part::Carmine, Part::Wine, Part::DirectX];
 
 #[derive(Clone, Debug)]
 pub struct Status {
@@ -119,7 +117,6 @@ pub fn check(part: Part) -> Status {
         Part::Carmine => (format!("v{}", env!("CARGO_PKG_VERSION")), check_carmine()),
         Part::Wine => check_wine(),
         Part::DirectX => check_directx(),
-        Part::Xodus => check_xodus(),
     };
     let (note, available) = result.unwrap_or_else(|e| (trf!("Could not check: {e}", "Vérification impossible : {e}"), false));
     Status { part, installed, note, available }
@@ -130,7 +127,6 @@ pub fn update(part: Part, progress: Progress) -> Result<String> {
         Part::Carmine => update_carmine(progress),
         Part::Wine => update_wine(progress),
         Part::DirectX => update_directx(progress),
-        Part::Xodus => nexus::update(progress).map(|_| tr("Up to date", "À jour").into()),
     }
 }
 
@@ -312,23 +308,6 @@ fn install_wine(archive: &Path, progress: Progress) -> Result<bool> {
     remove(&prefix)?;
     fs::rename(&saved, &prefix).map_err(text)?;
     Err(tr("the new version does not work here, the previous one is back", "la nouvelle version ne fonctionne pas ici, l'ancienne est remise").into())
-}
-
-// Xodus
-
-fn check_xodus() -> (String, Result<(String, bool)>) {
-    if nexus::program().is_none() {
-        return (tr("Missing", "Absent").into(), Ok((tr("Needs Nexus Launcher", "Demande Nexus Launcher").into(), false)));
-    }
-    let plan = match nexus::check_updates() {
-        Ok(plan) => plan,
-        Err(e) => return (String::new(), Err(e)),
-    };
-    let state = if plan.available() { tr("Update available", "Mise à jour disponible").to_owned() }
-        else if plan.staged { tr("Open Nexus Launcher and restart it to finish its update", "Ouvre Nexus Launcher et redémarre-le pour finir sa mise à jour").into() }
-        else if let Some(reason) = plan.blocked() { reason.into() }
-        else { tr("Up to date", "À jour").into() };
-    (String::new(), Ok((format!("{state}  ·  {}", plan.summary()), plan.available())))
 }
 
 // DXVK and vkd3d-proton

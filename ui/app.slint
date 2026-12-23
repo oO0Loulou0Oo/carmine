@@ -45,7 +45,6 @@ export struct Detail {
     can-pause: bool,
     can-cancel: bool,
     can-play: bool,
-    nexus-text: string,
     can-stop: bool,
     can-uninstall: bool,
 }
@@ -272,7 +271,6 @@ export component MainWindow inherits Window {
     in property <bool> has-account-picture;
     in property <[QueueRow]> downloads;
     in property <int> download-count;
-    in property <bool> nexus-downloading;
     in property <[string]> genres;
     in property <int> filter-kind;
     in property <int> filter-state;
@@ -304,7 +302,6 @@ export component MainWindow inherits Window {
     callback auto-updates-toggled(bool);
     callback auto-prices-toggled(bool);
     callback buy;
-    callback nexus;
     callback sign-in;
     callback install;
     callback pause;
@@ -370,7 +367,7 @@ export component MainWindow inherits Window {
                 Choice { label: "Type"; options: [(Lang.fr ? "Jeux" : "Games"), (Lang.fr ? "Applications" : "Apps"), (Lang.fr ? "Tout" : "All")]; current: root.filter-kind; chosen(i) => { root.filter-by("kind", i); } }
                 Choice { label: (Lang.fr ? "État" : "Status"); options: [(Lang.fr ? "Tous" : "All"), (Lang.fr ? "Installés" : "Installed"), (Lang.fr ? "Non installés" : "Not installed")]; current: root.filter-state; chosen(i) => { root.filter-by("state", i); } }
                 Choice { label: "Genre"; options: root.genres; current: root.filter-genre; chosen(i) => { root.filter-by("genre", i); } }
-                Choice { label: (Lang.fr ? "Pour" : "For"); options: ["PC", "wine-uwp", "Xodus", (Lang.fr ? "Pas sur PC" : "Not on PC"), (Lang.fr ? "Tout" : "All")]; current: root.filter-source; chosen(i) => { root.filter-by("source", i); } }
+                Choice { label: (Lang.fr ? "Pour" : "For"); options: ["Carmine", (Lang.fr ? "Pas compatible" : "Not compatible"), (Lang.fr ? "Tout" : "All")]; current: root.filter-source; chosen(i) => { root.filter-by("source", i); } }
                 Choice { label: (Lang.fr ? "Tri" : "Sort"); options: [(Lang.fr ? "Nom" : "Name"), (Lang.fr ? "Taille" : "Size"), (Lang.fr ? "Installés d'abord" : "Installed first")]; current: root.filter-sort; chosen(i) => { root.filter-by("sort", i); } }
                 if root.filtered: Action { height: 36px; text: (Lang.fr ? "Effacer" : "Clear"); icon: @image-url("icons/cross.svg"); filled: false; clicked => { root.filter-by("reset", 0); } }
                 Text { text: root.cards.length + (root.cards.length > 1 ? (Lang.fr ? " titres" : " titles") : (Lang.fr ? " titre" : " title")); color: Theme.muted; vertical-alignment: center; horizontal-alignment: right; horizontal-stretch: 1; overflow: elide; }
@@ -397,7 +394,7 @@ export component MainWindow inherits Window {
                         alignment: start;
                         padding: 24px; spacing: 10px;
                         Text { text: (Lang.fr ? "Téléchargements" : "Downloads"); color: white; font-size: 18px; font-weight: 700; }
-                        Text { text: root.nexus-downloading ? (Lang.fr ? "Nexus Launcher télécharge un jeu : la liste reprendra ensuite." : "Nexus Launcher is downloading a game: the list goes on afterwards.") : root.downloads.length == 0 ? (Lang.fr ? "Aucun téléchargement." : "No downloads.") : (Lang.fr ? "Un seul à la fois : le suivant démarre quand le précédent se termine." : "One at a time: the next one starts when the current one ends."); color: Theme.muted; }
+                        Text { text: root.downloads.length == 0 ? (Lang.fr ? "Aucun téléchargement." : "No downloads.") : (Lang.fr ? "Un seul à la fois : le suivant démarre quand le précédent se termine." : "One at a time: the next one starts when the current one ends."); color: Theme.muted; }
                         for d in root.downloads: Rectangle {
                             height: 84px;
                             background: Theme.card;
@@ -538,7 +535,6 @@ export component MainWindow inherits Window {
                         Text { text: root.detail.info; color: Theme.text; wrap: word-wrap; }
                         if root.detail.can-play: Action { text: (Lang.fr ? "Jouer" : "Play"); icon: @image-url("icons/play.svg"); clicked => { root.play(); } }
                         if root.detail.can-stop: Action { text: (Lang.fr ? "Arrêter le jeu" : "Stop the game"); icon: @image-url("icons/stop.svg"); tint: Theme.danger; clicked => { root.stop(); } }
-                        if root.detail.nexus-text != "": Action { text: root.detail.nexus-text; icon: @image-url("icons/external-link.svg"); filled: !root.detail.can-play; clicked => { root.nexus(); } }
                         if root.detail.can-buy: Action { text: root.detail.buy-text; icon: @image-url("icons/external-link.svg"); clicked => { root.buy(); } }
                         if root.detail.can-install: Action { text: (Lang.fr ? "Télécharger" : "Download"); icon: @image-url("icons/download.svg"); clicked => { root.install(); } }
                         if root.detail.can-resume: Action { text: (Lang.fr ? "Reprendre le téléchargement" : "Resume the download"); icon: @image-url("icons/play.svg"); clicked => { root.install(); } }

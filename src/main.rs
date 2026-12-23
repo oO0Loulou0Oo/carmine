@@ -1,6 +1,5 @@
 //! Carmine: the UWP games and apps of a Microsoft account, downloaded and played through wine-uwp.
 mod lang;
-mod nexus;
 mod store;
 mod update;
 mod wine;
@@ -101,9 +100,6 @@ struct State {
     running: HashSet<String>,
     starting: HashMap<String, Instant>,
     games: Vec<Child>,
-    /// what Nexus has installed, and whether it is downloading
-    nexus: Vec<nexus::Game>,
-    nexus_downloading: bool,
     queue: VecDeque<String>,
     active: Option<Download>,
     serial: u64,
@@ -129,7 +125,7 @@ struct Filters {
     kind: i32,
     /// any, installed, not installed
     state: i32,
-    /// for PC, with wine-uwp, with Xodus, not for PC, any
+    /// for Carmine, not compatible, any
     source: i32,
     /// title, size, installed first
     sort: i32,
@@ -272,7 +268,7 @@ impl State {
         if part != update::Part::Carmine {
             self.scan();
             if !self.running.is_empty() || !self.starting.is_empty() || self.active.is_some() || self.stopping
-                || self.nexus_downloading || !self.uninstalling.is_empty() || self.ui.unwrap().get_busy() {
+                || !self.uninstalling.is_empty() || self.ui.unwrap().get_busy() {
                 self.updates[index].note = tr("Close the games and wait for the downloads to end first", "Ferme d'abord les jeux et attends la fin des téléchargements").into();
                 return;
             }
@@ -287,7 +283,7 @@ impl State {
 
     /// wine-uwp is being replaced: nothing may use it meanwhile.
     fn wine_locked(&self) -> bool {
-        self.updating.as_ref().is_some_and(|(part, _)| matches!(part, update::Part::Wine | update::Part::DirectX))
+        self.updating.as_ref().is_some_and(|(part, _)| *part != update::Part::Carmine)
     }
 
     fn render_settings(&self) {
@@ -300,7 +296,6 @@ impl State {
                     update::Part::Carmine => "Carmine",
                     update::Part::Wine => "wine-uwp",
                     update::Part::DirectX => tr("DXVK and vkd3d-proton", "DXVK et vkd3d-proton"),
-                    update::Part::Xodus => tr("Xodus: backend and runtimes", "Xodus : backend et runtimes"),
                 }.into(),
                 version: status.map(|u| u.installed.as_str()).unwrap_or_default().into(),
                 note: progress.or(status.map(|u| u.note.as_str())).unwrap_or(tr("Checking…", "Vérification…")).into(),
@@ -432,45 +427,6 @@ impl State {
                 });
             }
         }
-        for game in &self.nexus {
-            if !self.products.iter().any(|p| p.id == game.store_id) {
-                self.products.push(Product {
-                    id: game.store_id.clone(), title: game.title.clone(), publisher: game.publisher.clone(), description: String::new(),
-                    game: true, family: String::new(), size: 0, support: Support::Gdk, art: String::new(), genre: String::new(), price: None,
-                });
-            }
-        }
-    }
-
-    fn nexus_game(&self, p: &Product) -> Option<&nexus::Game> {
-        self.nexus.iter().find(|g| g.store_id == p.id)
-    }
-
-    /// Opens a Xodus game in Nexus: to play it, or on its page there.
-    fn in_nexus(&mut self, play: bool) {
-        let Some(p) = self.selected_product() else { return };
-        if nexus::program().is_none() {
-            open_browser(nexus::DOWNLOAD_PAGE);
-            return;
-        }
-        if nexus::core_busy() {
-            self.ui.unwrap().set_status(tr("Xodus is being checked or updated: try again in a moment.", "Xodus est en cours de vérification ou de mise à jour : réessaie dans un instant.").into());
-            return;
-        }
-        let started = match self.nexus_game(&p).filter(|_| play) {
-            Some(game) => nexus::play(&game.id),
-            None => nexus::open(&p.id),
-        };
-        let ui = self.ui.unwrap();
-        match started {
-            Ok(child) => {
-                self.games.push(child);
-                self.errors.remove(&p.id);
-                ui.set_status(if play { tr("Nexus Launcher is starting the game.", "Nexus Launcher démarre le jeu.") }
-                    else { tr("The game's page is opening in Nexus Launcher.", "La page du jeu s'ouvre dans Nexus Launcher.") }.into());
-            }
-            Err(e) => { self.errors.insert(p.id, trf!("Nexus Launcher does not start: {e}", "Nexus Launcher ne démarre pas : {e}")); }
-        }
     }
 
     fn fetch_covers(&mut self) {
@@ -490,16 +446,6 @@ impl State {
 
     fn scan(&mut self) {
         self.installed = wine::installed();
-        self.nexus = nexus::games();
-        self.nexus_downloading = nexus::downloading();
-        if self.nexus_downloading {
-            // one download at a time, Nexus's included: Carmine's goes back to the front of the list
-            if self.active.as_ref().is_some_and(|d| d.after == After::Report) {
-                self.end_download(After::Requeue);
-            }
-        } else if self.active.is_none() && !self.queue.is_empty() {
-            self.next_download();
-        }
         self.partial = wine::partial().into_iter().map(|(f, _)| f).collect();
         self.running = self.installed.iter().filter(|a| wine::running(&a.stage)).map(|a| a.stage.clone()).collect();
         self.games.retain_mut(|c| matches!(c.try_wait(), Ok(None)));
@@ -520,9 +466,6 @@ impl State {
                 else if self.starting.contains_key(&app.stage) { tr("Starting…", "Démarrage…") }
                 else { tr("Installed", "Installé") }.into();
         }
-        if self.nexus_game(p).is_some() {
-            return tr("Installed", "Installé").into();
-        }
         if !self.owned(p) {
             return p.price.as_ref().map_or(tr("Not for sale", "Pas en vente").into(), |price| price.text());
         }
@@ -538,7 +481,7 @@ impl State {
         match p.support {
             Support::Uwp if p.size > 0 => size_text(p.size),
             Support::Uwp => tr("Can be downloaded", "Téléchargeable").into(),
-            Support::Gdk => tr("With Xodus", "Avec Xodus").into(),
+            Support::Other => tr("Not compatible", "Pas compatible").into(),
             Support::None => tr("No PC version", "Pas de version PC").into(),
         }
     }
@@ -546,15 +489,13 @@ impl State {
     fn shown(&self, p: &Product) -> bool {
         let q = self.query.trim().to_lowercase();
         let f = &self.filters;
-        let installed = self.app(p).is_some() || self.nexus_game(p).is_some();
+        let installed = self.app(p).is_some();
         (q.is_empty() || p.title.to_lowercase().contains(&q) || p.publisher.to_lowercase().contains(&q))
             && match f.kind { 0 => p.game, 1 => !p.game, _ => true }
             && match f.state { 1 => installed, 2 => !installed, _ => true }
             && match f.source {
-                0 => p.support != Support::None || installed,
-                1 => p.support == Support::Uwp,
-                2 => p.support == Support::Gdk,
-                3 => p.support == Support::None,
+                0 => p.support == Support::Uwp,
+                1 => p.support != Support::Uwp,
                 _ => true,
             }
             && (f.genre.is_empty() || p.genre == f.genre)
@@ -565,7 +506,7 @@ impl State {
         let mut shown: Vec<&Product> = self.products.iter().filter(|p| self.shown(p)).collect();
         match self.filters.sort {
             1 => shown.sort_by_key(|p| std::cmp::Reverse(p.size)),
-            2 => shown.sort_by_key(|p| self.app(p).is_none() && self.nexus_game(p).is_none()),
+            2 => shown.sort_by_key(|p| self.app(p).is_none()),
             _ => {}
         }
         shown.into_iter().map(|p| p.id.clone()).collect()
@@ -626,7 +567,6 @@ impl State {
         }
         rows.extend(paused.into_iter().map(|p| row(p, "paused", self.errors.get(&p.id).cloned().unwrap_or(tr("Paused", "En pause").into()))));
         rows.extend(failed.map(|p| row(p, "failed", self.errors[&p.id].clone())));
-        ui.set_nexus_downloading(self.nexus_downloading);
         ui.set_download_count((self.queue.len() + self.active.is_some() as usize) as i32);
         if ui.get_downloads().iter().ne(rows.iter().cloned()) {
             let model = ui.get_downloads();
@@ -711,7 +651,6 @@ impl State {
         let running = app.is_some_and(|a| self.running.contains(&a.stage));
         let idle = app.is_some_and(|a| !self.running.contains(&a.stage) && !self.starting.contains_key(&a.stage) && !self.uninstalling.contains(&a.stage));
         let owned = self.owned(p);
-        let in_nexus = self.nexus_game(p).is_some();
         let note = if !owned && p.support == Support::Uwp {
             if p.price.is_some() {
                 tr("The official page opens in your browser. Use the same Microsoft account as wine-uwp, then come back: the game will appear in your library. In a cart, check that it only holds what you want.", "La page officielle s'ouvre dans ton navigateur. Utilise le même compte Microsoft que wine-uwp, puis reviens ici : le jeu apparaîtra dans ta bibliothèque. Dans un panier, vérifie qu'il n'y a que ce que tu veux.").into()
@@ -720,14 +659,8 @@ impl State {
             }
         } else if let Some(e) = self.errors.get(&p.id) {
             e.clone()
-        } else if p.support == Support::Gdk {
-            if nexus::program().is_none() {
-                tr("This game runs with Xodus, through Nexus Launcher, which is not installed.", "Ce jeu fonctionne avec Xodus, par Nexus Launcher, qui n'est pas installé.")
-            } else if in_nexus {
-                tr("This game runs with Xodus. Updates and removal are on its page in Nexus Launcher.", "Ce jeu fonctionne avec Xodus. Sa mise à jour et sa suppression se font sur sa page dans Nexus Launcher.")
-            } else {
-                tr("This game runs with Xodus. Its page opens in Nexus Launcher: start the download there, then play from here.", "Ce jeu fonctionne avec Xodus. Sa page s'ouvre dans Nexus Launcher : lances-y le téléchargement, puis joue depuis ici.")
-            }.into()
+        } else if p.support == Support::Other {
+            tr("This game is not a UWP app: Carmine cannot install it.", "Ce jeu n'est pas une appli UWP : Carmine ne peut pas l'installer.").into()
         } else if p.support == Support::None {
             tr("The Microsoft Store has no compatible PC version.", "Le Microsoft Store ne propose pas de version PC compatible.").into()
         } else if app.is_none() {
@@ -753,11 +686,7 @@ impl State {
             can_resume: paused,
             can_pause: active,
             can_cancel: active || queued || paused,
-            can_play: idle || in_nexus,
-            nexus_text: if p.support != Support::Gdk || !(owned || in_nexus) { "" }
-                else if nexus::program().is_none() { tr("Get Nexus Launcher", "Obtenir Nexus Launcher") }
-                else if in_nexus { tr("Manage in Nexus", "Gérer dans Nexus") }
-                else { tr("Install with Nexus", "Installer avec Nexus") }.into(),
+            can_play: idle,
             can_stop: running && !self.stopping,
             can_uninstall: idle,
         }
@@ -799,7 +728,7 @@ impl State {
     /// Starts the first download that waits. The only place that starts one: never two at once, nor beside an update.
     fn next_download(&mut self) {
         // stopping a game ends every Wine program, a download included
-        if self.active.is_some() || self.stopping || self.updating.is_some() || self.nexus_downloading {
+        if self.active.is_some() || self.stopping || self.updating.is_some() {
             return;
         }
         let Some(id) = self.queue.pop_front() else { return };
@@ -913,9 +842,6 @@ impl State {
     }
 
     fn play(&mut self) {
-        if self.selected_product().is_some_and(|p| self.nexus_game(&p).is_some()) {
-            return self.in_nexus(true);
-        }
         if self.wine_locked() {
             self.ui.unwrap().set_status(tr("wine-uwp is updating: try again in a moment.", "wine-uwp se met à jour : réessaie dans un instant.").into());
             return;
@@ -1040,19 +966,14 @@ impl State {
                     u.available = result.is_err();
                     u.note = result.clone().unwrap_or_else(|e| trf!("Failed: {e}", "Échec : {e}"));
                 }
-                let again: &[update::Part] = match part {
-                    update::Part::Wine => &[update::Part::Wine, update::Part::DirectX],
-                    update::Part::Xodus => &[update::Part::Xodus],
-                    _ => &[],
-                };
-                if let Some(done) = result.ok().filter(|_| !again.is_empty()) {
-                    self.updates.retain(|u| !again.contains(&u.part));
-                    self.checking = again.len();
-                    for part in again {
+                if result.is_ok() && part == update::Part::Wine {
+                    self.updates.retain(|u| u.part == update::Part::Carmine);
+                    self.checking = 2;
+                    for part in [update::Part::Wine, update::Part::DirectX] {
                         let tx = self.tx.clone();
-                        std::thread::spawn(move || { let _ = tx.send(Event::Checked(update::check(*part))); });
+                        std::thread::spawn(move || { let _ = tx.send(Event::Checked(update::check(part))); });
                     }
-                    ui.set_status(format!("{}: {done}.", if part == update::Part::Wine { "wine-uwp" } else { "Xodus" }).into());
+                    if let Ok(done) = result { ui.set_status(format!("wine-uwp : {done}.").into()) }
                 }
                 self.next_download();
             }
@@ -1113,7 +1034,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let state = Rc::new(RefCell::new(State {
         ui: ui.as_weak(), tx, products: wine::load_library(), covers: HashMap::new(), wanted_covers: HashSet::new(), visible: Vec::new(),
         cards, selected: None, filter: "library".into(), query: String::new(), installed: Vec::new(), partial: HashSet::new(),
-        running: HashSet::new(), starting: HashMap::new(), games: Vec::new(), nexus: Vec::new(), nexus_downloading: false, queue: VecDeque::new(), active: None, serial: 0,
+        running: HashSet::new(), starting: HashMap::new(), games: Vec::new(), queue: VecDeque::new(), active: None, serial: 0,
         errors: HashMap::new(), stopping: false, uninstalling: HashSet::new(),
         shop: Shop { products: Vec::new(), list: "MostPopular".into(), next: None, request: 0, loading: false, typed: None, awaited: None },
         filters: Filters::default(), genres: Vec::new(), saved_queue: Vec::new(), paused: HashSet::new(),
@@ -1160,7 +1081,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     on!(on_shop_list, |s, list| { s.shop.list = list.to_string(); s.ui.unwrap().set_shop_section(list); s.load_shop(false) });
     on!(on_shop_next, |s| s.load_shop(true));
     on!(on_buy, |s| s.buy_in_browser());
-    on!(on_nexus, |s| s.in_nexus(false));
     on!(on_refresh, |s| s.load_library());
     on!(on_sign_in, |s| s.sign_in());
     on!(on_install, |s| if let Some(id) = s.selected.clone() { s.enqueue(&id) });

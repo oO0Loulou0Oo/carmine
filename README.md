@@ -43,7 +43,7 @@ The AppImage does not contain wine-uwp, which must already be installed. It need
 | [rust-lang/libc](https://github.com/rust-lang/libc) | System calls |
 | [PapillonApp/papicons](https://github.com/PapillonApp/papicons) | Icons, MIT licence (`ui/icons/LICENSE`) |
 | [AppImage/appimagetool](https://github.com/AppImage/appimagetool), [AppImage/type2-runtime](https://github.com/AppImage/type2-runtime) | Building the AppImage |
-| [domsvoboda/nexus-launcher](https://github.com/domsvoboda/nexus-launcher) | Reference for how purchases open in the browser; Carmine contains none of its code and never contacts it |
+| [domsvoboda/nexus-launcher](https://github.com/domsvoboda/nexus-launcher) | Reference for how purchases open in the browser; Carmine contains none of its code |
 
 The other Rust libraries, pulled in by these, are listed in `Cargo.lock`.
 

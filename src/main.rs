@@ -19,6 +19,8 @@ enum Event {
     Library(Result<Vec<Product>, LibraryError>),
     /// the request it answers, and what it found
     Store(u64, Result<(Vec<Product>, Option<Next>), String>),
+    /// the shop window closed, or never opened
+    ShopClosed(bool),
     Cover(String, PathBuf),
     Line(u64, String),
     DownloadEnded(u64),
@@ -92,6 +94,8 @@ struct Shop {
     loading: bool,
     /// search words changed: ask once typing pauses
     typed: Option<Instant>,
+    /// the window with Microsoft's cart is open
+    buying: bool,
 }
 
 fn size_text(bytes: u64) -> String {
@@ -155,13 +159,25 @@ impl State {
         });
     }
 
-    fn open_page(&self) {
-        let Some(url) = self.selected.as_deref().and_then(store::page) else { return };
-        let opened = std::process::Command::new("xdg-open").arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
-        match opened {
-            Ok(mut child) => { std::thread::spawn(move || child.wait()); }
-            Err(e) => self.ui.unwrap().set_status(format!("Le navigateur ne s'ouvre pas : {e}").into()),
+    /// Opens Microsoft's cart with the game inside Carmine, where the user gets or buys it.
+    fn buy(&mut self) {
+        let Some(p) = self.selected_product() else { return };
+        let Some(url) = store::cart(&p) else { return };
+        if self.shop.buying {
+            return;
         }
+        self.shop.buying = true;
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let shown = wine::shop(&url, &p.title)
+                .and_then(|mut c| c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status())
+                .is_ok_and(|s| s.success());
+            // no WebKitGTK here: the browser can do it
+            if !shown {
+                let _ = std::process::Command::new("xdg-open").arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+            }
+            let _ = tx.send(Event::ShopClosed(shown));
+        });
     }
     fn app(&self, p: &Product) -> Option<&wine::Installed> {
         self.installed.iter().find(|a| !a.family.is_empty() && a.family == p.family)
@@ -342,7 +358,7 @@ impl State {
         let owned = self.owned(p);
         let note = if !owned && p.support == Support::Uwp {
             if p.price.is_some() {
-                "L'achat se fait sur le site officiel Xbox, avec le même compte Microsoft. Clique ensuite sur « Actualiser » pour pouvoir télécharger le jeu.".into()
+                "Tu valides sur la page officielle de Microsoft, avec le même compte Microsoft que wine-uwp. Vérifie que le panier ne contient que ce que tu veux. Ferme-la ensuite : le jeu apparaîtra dans ta bibliothèque.".into()
             } else {
                 "Le Microsoft Store ne vend plus ce jeu.".into()
             }
@@ -366,7 +382,11 @@ impl State {
             note: note.into(),
             cover: cover.cloned().unwrap_or_default(),
             has_cover: cover.is_some(),
-            can_buy: !owned && store::page(&p.id).is_some(),
+            can_buy: !owned && !self.shop.buying && store::cart(p).is_some(),
+            buy_text: match &p.price {
+                Some(price) if price.now > 0.0 => "Acheter",
+                _ => "Obtenir gratuitement",
+            }.into(),
             can_install: owned && p.support == Support::Uwp && app.is_none() && !active && !queued && !paused,
             can_resume: paused,
             can_pause: active,
@@ -597,6 +617,14 @@ impl State {
                 }
                 ui.set_shop_status(status.into());
             }
+            Event::ShopClosed(shown) => {
+                self.shop.buying = false;
+                if shown {
+                    self.load_library();
+                } else {
+                    ui.set_status("La page de Microsoft s'est ouverte dans ton navigateur. Clique ensuite sur « Actualiser ».".into());
+                }
+            }
             Event::Cover(id, file) => match Image::load_from_path(&file) {
                 Ok(image) => { self.covers.insert(id, image); }
                 Err(_) => { let _ = std::fs::remove_file(file); }
@@ -651,7 +679,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cards, selected: None, filter: "all".into(), query: String::new(), installed: Vec::new(), partial: HashSet::new(),
         running: HashSet::new(), starting: HashMap::new(), games: Vec::new(), queue: VecDeque::new(), active: None, serial: 0,
         errors: HashMap::new(), stopping: false, uninstalling: HashSet::new(),
-        shop: Shop { products: Vec::new(), list: "MostPopular".into(), next: None, request: 0, loading: false, typed: None },
+        shop: Shop { products: Vec::new(), list: "MostPopular".into(), next: None, request: 0, loading: false, typed: None, buying: false },
     }));
     {
         let mut s = state.borrow_mut();
@@ -683,7 +711,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     on!(on_search, |s, q| { s.query = q.to_string(); s.shop.typed = Some(Instant::now()) });
     on!(on_shop_list, |s, list| { s.shop.list = list.to_string(); s.ui.unwrap().set_shop_section(list); s.load_shop(false) });
     on!(on_shop_next, |s| s.load_shop(true));
-    on!(on_buy, |s| s.open_page());
+    on!(on_buy, |s| s.buy());
     on!(on_refresh, |s| s.load_library());
     on!(on_sign_in, |s| s.sign_in());
     on!(on_install, |s| s.enqueue());

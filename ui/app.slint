@@ -17,6 +17,7 @@ export struct Detail {
     cover: image,
     has-cover: bool,
     can-buy: bool,
+    buy-text: string,
     can-install: bool,
     can-resume: bool,
     can-pause: bool,
@@ -262,7 +263,7 @@ export component MainWindow inherits Window {
                         Text { text: root.detail.info; color: Theme.text; wrap: word-wrap; }
                         if root.detail.can-play: Action { text: "Jouer"; clicked => { root.play(); } }
                         if root.detail.can-stop: Action { text: "Arrêter le jeu"; tint: Theme.danger; clicked => { root.stop(); } }
-                        if root.detail.can-buy: Action { text: "Voir sur le site Xbox"; clicked => { root.buy(); } }
+                        if root.detail.can-buy: Action { text: root.detail.buy-text; clicked => { root.buy(); } }
                         if root.detail.can-install: Action { text: "Télécharger"; clicked => { root.install(); } }
                         if root.detail.can-resume: Action { text: "Reprendre le téléchargement"; clicked => { root.install(); } }
                         if root.detail.can-pause: Action { text: "Mettre en pause"; filled: false; clicked => { root.pause(); } }

@@ -36,6 +36,9 @@ pub struct Price {
     pub now: f64,
     pub usual: f64,
     pub currency: String,
+    /// The edition this is the price of.
+    #[serde(default)]
+    pub sku: String,
 }
 
 impl Price {
@@ -101,11 +104,11 @@ fn art(images: &Value) -> String {
 /// The price anyone gets: not a trial's, nor one that needs a subscription.
 fn price(p: &Value) -> Option<Price> {
     let rows = p["DisplaySkuAvailabilities"].as_array()?.iter().filter(|r| r["Sku"]["SkuType"] != "trial");
-    let offer = rows.flat_map(|r| r["Availabilities"].as_array().into_iter().flatten()).find(|a| {
+    let (sku, offer) = rows.flat_map(|r| r["Availabilities"].as_array().into_iter().flatten().map(move |a| (&r["Sku"]["SkuId"], a))).find(|(_, a)| {
         a["RemediationRequired"] != true && a["Actions"].as_array().is_some_and(|l| l.iter().any(|x| x == "Purchase"))
     })?;
     let price = &offer["OrderManagementData"]["Price"];
-    Some(Price { now: price["ListPrice"].as_f64()?, usual: price["MSRP"].as_f64().unwrap_or(0.0), currency: text(&price["CurrencyCode"]) })
+    Some(Price { now: price["ListPrice"].as_f64()?, usual: price["MSRP"].as_f64().unwrap_or(0.0), currency: text(&price["CurrencyCode"]), sku: text(sku) })
 }
 
 pub fn product(p: &Value) -> Option<Product> {
@@ -220,9 +223,11 @@ fn listed_ids(body: &Value) -> Vec<String> {
     ids
 }
 
-/// The game's official page, where it is bought.
-pub fn page(id: &str) -> Option<String> {
-    is_id(id).then(|| format!("https://www.xbox.com/fr-FR/games/store/p/{id}"))
+/// Microsoft's own cart with the game in it. Unlike xbox.com, it knows every game of the Store.
+pub fn cart(p: &Product) -> Option<String> {
+    let sku = &p.price.as_ref()?.sku;
+    (is_id(&p.id) && sku.len() == 4 && sku.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .then(|| format!("https://www.microsoft.com/fr-fr/store/buy?pid={}&sid={sku}&crosssell=false", p.id))
 }
 
 /// Describes the products, in the order given, 20 per request. Fails if any request does, so a partial library is never kept.
@@ -305,17 +310,22 @@ mod tests {
     fn prices() {
         let offer = |actions: &[&str], now: f64, remedy: bool| json!({"Actions":actions,"RemediationRequired":remedy,
             "OrderManagementData":{"Price":{"ListPrice":now,"MSRP":20.0,"CurrencyCode":"EUR"}}});
-        let of = |offers: Value| price(&json!({"DisplaySkuAvailabilities":[{"Sku":{"SkuType":"full"},"Availabilities":offers}]}));
+        let of = |offers: Value| price(&json!({"DisplaySkuAvailabilities":[{"Sku":{"SkuType":"full","SkuId":"0010"},"Availabilities":offers}]}));
         assert_eq!(of(json!([offer(&["License"], 0.0, false), offer(&["Purchase"], 1.0, true), offer(&["Purchase"], 5.0, false)])).unwrap().text(), "5,00 €  (-75 %)");
         assert_eq!(of(json!([offer(&["Purchase"], 0.0, false)])).unwrap().text(), "Gratuit");
         assert_eq!(of(json!([offer(&["Redeem"], 0.0, false)])), None);
+        let mut p = product(&entry(json!([]))).unwrap();
+        assert_eq!(cart(&p), None);
+        p.price = of(json!([offer(&["Purchase"], 0.0, false)]));
+        assert_eq!(cart(&p).unwrap(), "https://www.microsoft.com/fr-fr/store/buy?pid=9NBLGGH4PBBM&sid=0010&crosssell=false");
+        p.price.as_mut().unwrap().sku = "1&x=".into();
+        assert_eq!(cart(&p), None);
     }
 
     #[test]
     fn listed_ids_are_checked() {
         let body = json!({"productsList":[{"productId":"9nblggh4pbbm"},{"productId":"9NBLGGH4PBBM"},{"productId":"../../etc/x&"},{}]});
         assert_eq!(listed_ids(&body), ["9NBLGGH4PBBM"]);
-        assert_eq!(page("a&b=c/../../"), None);
     }
 
     #[test]

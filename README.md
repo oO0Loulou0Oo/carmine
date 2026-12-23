@@ -5,7 +5,7 @@ Tout passe par la commande `wine-uwp` ([designgears/wine-uwp](https://github.com
 
     ./build-appimage.sh   # dist/Carmine-x86_64.AppImage (docker et curl)
     ./install.sh          # la copie dans ~/Applications et l'ajoute au menu
-    cargo test            # cargo, clang, lld et llvm sont nécessaires
+    cargo test            # cargo, clang, lld, llvm et webkit2gtk-4.1 sont nécessaires
 
 L'AppImage ne contient pas wine-uwp : il doit déjà être installé. Elle demande glibc 2.35 ou plus récent
 (Debian 12, Ubuntu 22.04).
@@ -13,8 +13,9 @@ L'AppImage ne contient pas wine-uwp : il doit déjà être installé. Elle deman
 - **Bibliothèque** : `src/helper.c` interroge le compte enregistré par wine-uwp (`winexboxauth.dll`), puis le catalogue
   public du Microsoft Store décrit les produits. Cache : `~/.cache/carmine`.
 - **Plus de 100 achats** : wine-uwp ne lit que la première page. `patches/winexboxauth-library-paging.patch` lit tout.
-- **Magasin** : listes et recherche publiques du Microsoft Store. Les rayons ne montrent que les jeux UWP pour PC. L'achat
-  se fait sur xbox.com, dans le navigateur ; seuls les jeux de la bibliothèque du compte se téléchargent.
+- **Magasin** : listes et recherche publiques du Microsoft Store. Les rayons ne montrent que les jeux UWP pour PC. Un jeu
+  s'obtient ou s'achète dans le panier officiel de microsoft.com, affiché dans une fenêtre de Carmine (`src/shop.c`, avec le
+  WebKitGTK 4.1 du système) ou, à défaut, dans le navigateur. Carmine ne lit rien de cette page. Seuls les jeux de la bibliothèque du compte se téléchargent.
 - **Téléchargements** : un à la fois. La pause arrête wine-uwp, qui reprend ensuite aux fichiers déjà complets.
 - **Réglages par jeu** : le `local.env` de chaque jeu est copié dans `~/.config/carmine/games` et remis après une
   réinstallation. Gears of War 4 reçoit d'office ceux dont il a besoin.

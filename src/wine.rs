@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const HELPER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/helper.exe"));
+const SHOP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shop"));
 const NVIDIA_ICD: &str = "/usr/share/vulkan/icd.d/nvidia_icd.json";
 const GEARS4: &str = "Microsoft.SpartaUWP_8wekyb3d8bbwe";
 /// Gears of War 4 hangs in full screen without these (wine-uwp pull request 15).
@@ -96,12 +97,29 @@ pub fn free_space() -> u64 {
     if unsafe { libc::statvfs(path.as_ptr(), &mut s) } != 0 { 0 } else { s.f_bavail as u64 * s.f_frsize as u64 }
 }
 
-pub fn helper(sign_in: bool) -> io::Result<Command> {
-    let exe = cache_dir().join("helper.exe");
+/// Writes one of the programs Carmine carries to the cache, if it is not there already.
+fn unpack(name: &str, program: &[u8]) -> io::Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let exe = cache_dir().join(name);
     fs::create_dir_all(cache_dir())?;
-    if fs::read(&exe).ok().as_deref() != Some(HELPER) {
-        fs::write(&exe, HELPER)?;
+    if fs::read(&exe).ok().as_deref() != Some(program) {
+        let part = cache_dir().join(format!("{name}.part"));
+        fs::write(&part, program)?;
+        fs::set_permissions(&part, fs::Permissions::from_mode(0o755))?;
+        fs::rename(part, &exe)?;
     }
+    Ok(exe)
+}
+
+/// The window that shows Microsoft's cart.
+pub fn shop(url: &str, title: &str) -> io::Result<Command> {
+    let mut cmd = Command::new(unpack("shop", SHOP)?);
+    cmd.args([url, title]).arg(xdg("XDG_DATA_HOME", ".local/share").join("carmine/web"));
+    Ok(cmd)
+}
+
+pub fn helper(sign_in: bool) -> io::Result<Command> {
+    let exe = unpack("helper.exe", HELPER)?;
     let mut cmd = Command::new(program().with_file_name("wine"));
     cmd.arg(exe).env("WINEPREFIX", data_dir().join("prefix")).env("WINEDEBUG", "-all").current_dir(cache_dir());
     if sign_in {

@@ -48,7 +48,7 @@ on one PC (CachyOS, NVIDIA):
 | Phantom Dust | Opens, signs in and reaches profile creation; matches not tried. Play in a window: full screen is broken |
 | Phantom Dust with [Rebirth](https://github.com/SnowRyze/Phantom-Dust-Rebirth) | Same, and connects to Rebirth's online service; full screen works. Rebirth is installed separately |
 | Microsoft Solitaire Collection | Opens; no cloud saves |
-| Microsoft Mahjong | Opens; not played further |
+| Microsoft Mahjong | Playable: games start |
 
 Tried another one? [Tell us how it went](../../issues/new?template=game.yml), good or bad.
 

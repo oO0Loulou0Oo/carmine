@@ -15,7 +15,8 @@
 - **Accounts**: add several Microsoft accounts, switch between them and sign out from the menu at the top right.
 - **Downloads**: one at a time, from a waiting list you can reorder, with pause and resume.
 - **Store**: lists, search, prices and deals. Purchases open in your browser.
-- **Setup and updates**: installs wine-uwp for you, and keeps it up to date.
+- **Setup and updates**: installs wine-uwp for you, and keeps it up to date. The settings let you choose between the
+  original [designgears/wine-uwp](https://github.com/designgears/wine-uwp) and [a fork](https://github.com/oO0Loulou0Oo/wine-uwp) where more games work.
 - In English and French.
 
 | A game | The Store |
@@ -44,11 +45,13 @@ on one PC (CachyOS, NVIDIA):
 | Game | State |
 |---|---|
 | Gears of War 4 | Benchmark and campaign work, in full screen |
-| Forza Motorsport 6: Apex | Races start and drive, in full screen too, but only with [a change to wine-uwp](https://github.com/designgears/wine-uwp/pull/16) that is not released yet, and vkd3d-proton 3.0.1 (newer versions can freeze it at startup on NVIDIA). Without them: "unsupported graphics card" |
+| Forza Motorsport 6: Apex | Races start and drive, in full screen too, but only with the fork of wine-uwp (Settings > wine-uwp source), and vkd3d-proton 3.0.1 (newer versions can freeze it at startup on NVIDIA). With the original: "unsupported graphics card" |
 | Phantom Dust | Opens, signs in and reaches profile creation; matches not tried. Play in a window: full screen is broken |
 | Phantom Dust with [Rebirth](https://github.com/SnowRyze/Phantom-Dust-Rebirth) | Same, and connects to Rebirth's online service; full screen works. Rebirth is installed separately |
 | Microsoft Solitaire Collection | Opens; no cloud saves |
 | Microsoft Mahjong | Playable |
+| Candy Crush Saga | Only with the fork: reaches its map of levels |
+| Secrets of the Vatican | Plays up to its first puzzle; fills the screen only with the fork. Not tried further |
 
 Tried another one? [Tell us how it went](../../issues/new?template=game.yml), good or bad.
 

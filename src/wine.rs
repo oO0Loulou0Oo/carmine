@@ -223,7 +223,11 @@ pub fn directx_stale() -> bool {
 pub fn copy_directx() -> io::Result<()> {
     if let Some(to) = directx_game() {
         for dll in DIRECTX {
-            fs::copy(directx_dir().join(dll), to.join(dll))?;
+            // Proton's files are read-only, and so is an earlier copy of them: write a new file and put it in its place
+            let new = to.join(format!("{dll}.new"));
+            let _ = fs::remove_file(&new);
+            fs::copy(directx_dir().join(dll), &new)?;
+            fs::rename(&new, to.join(dll))?;
         }
     }
     Ok(())

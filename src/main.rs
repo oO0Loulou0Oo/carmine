@@ -284,6 +284,18 @@ impl State {
         self.check_updates();
     }
 
+    fn set_wine_source(&mut self, source: usize) {
+        // while a check or an update runs, the choice would not match what it finds
+        if self.checking == 0 && self.updating.is_none() {
+            if let Err(e) = update::set_wine_source(source) {
+                self.ui.unwrap().set_status(e.to_string().into());
+            }
+            self.updates.retain(|u| u.part != update::Part::Wine);
+            self.check_updates();
+        }
+        self.ui.unwrap().set_wine_source(update::wine_source() as i32);
+    }
+
     fn check_updates(&mut self) {
         if self.checking > 0 || self.updating.is_some() {
             return;
@@ -1248,6 +1260,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = std::fs::remove_file(wine::config_dir().join("fps")); // an option of older versions
     lang::set_french(wine::config_dir().join("french").exists());
     ui.global::<Lang>().set_fr(lang::french());
+    ui.set_wine_source(update::wine_source() as i32);
     let state = Rc::new(RefCell::new(State {
         ui: ui.as_weak(), tx, products: wine::load_library(), covers: HashMap::new(), wanted_covers: HashSet::new(), visible: Vec::new(),
         cards, selected: None, filter: "library".into(), query: String::new(), installed: Vec::new(), partial: HashSet::new(),
@@ -1325,6 +1338,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     on!(on_refresh_prices, |s| s.refresh_prices());
     ui.on_auto_updates_toggled(|on| set_setting("update-check", on));
     ui.on_auto_prices_toggled(|on| set_setting("price-refresh", on));
+    on!(on_choose_wine_source, |s, i| s.set_wine_source(i as usize));
     on!(on_language, |s, i| s.set_language(i == 1));
 
     {

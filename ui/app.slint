@@ -197,7 +197,9 @@ component Choice inherits Rectangle {
     in property <[string]> options;
     in property <int> current;
     in property <bool> changed-from-default: current != 0;
+    in property <bool> enabled: true;
     callback chosen(int);
+    opacity: enabled ? 1 : 0.5;
     height: 36px;
     width: row.preferred-width + 24px;
     background: ta.has-hover ? Theme.card.brighter(30%) : Theme.card;
@@ -206,9 +208,10 @@ component Choice inherits Rectangle {
     accessible-role: combobox;
     accessible-label: label;
     accessible-value: options[current];
-    accessible-action-default => { popup.show(); }
-    scope := FocusScope { key-pressed(e) => { if (e.text == Key.Return || e.text == " ") { popup.show(); return accept; } reject } }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { popup.show(); } }
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { popup.show(); } }
+    scope := FocusScope { enabled: root.enabled; key-pressed(e) => { if (e.text == Key.Return || e.text == " ") { popup.show(); return accept; } reject } }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { popup.show(); } }
     row := HorizontalLayout {
         x: 12px; spacing: 7px;
         width: self.preferred-width;
@@ -377,6 +380,7 @@ export component MainWindow inherits Window {
     in property <[UpdateRow]> updates;
     in property <int> update-count;
     in property <bool> checking;
+    in property <int> wine-source;
     in property <bool> needs-setup;
     in property <string> setup-progress;
     in property <string> setup-error;
@@ -416,6 +420,7 @@ export component MainWindow inherits Window {
     callback ask-uninstall;
     callback confirm(bool);
     callback language(int);
+    callback choose-wine-source(int);
 
     init => { Palette.color-scheme = ColorScheme.dark; }
 
@@ -551,6 +556,8 @@ export component MainWindow inherits Window {
                         }
                         Section {
                             title: (Lang.fr ? "Mises à jour" : "Updates");
+                            HorizontalLayout { alignment: start; Choice { label: (Lang.fr ? "Source de wine-uwp" : "wine-uwp source"); options: ["designgears", "oO0Loulou0Oo"]; current: root.wine-source; changed-from-default: false; enabled: !root.checking; chosen(i) => { root.choose-wine-source(i); } } }
+                            Text { wrap: word-wrap; color: Theme.muted; font-size: 13px; text: (Lang.fr ? "designgears est le projet d'origine. oO0Loulou0Oo est une version modifiée où plus de jeux fonctionnent, comme Forza Motorsport 6: Apex." : "designgears is the original project. oO0Loulou0Oo is a modified version where more games work, such as Forza Motorsport 6: Apex."); }
                             for u[i] in root.updates: Rectangle {
                                 height: 66px;
                                 background: Theme.card;

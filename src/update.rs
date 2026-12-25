@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const CARMINE: &str = "oO0Loulou0Oo/carmine";
-const WINE_UWP: &str = "designgears/wine-uwp";
+/// Where wine-uwp can come from: the original project, or the fork with more of its games working.
+const WINE_SOURCES: [&str; 2] = ["designgears/wine-uwp", "oO0Loulou0Oo/wine-uwp"];
 /// The first wine-uwp with the full screen fix Gears of War 4 needs.
 const WINE_UWP_MIN: &str = "v2026.12.23.1";
 
@@ -35,6 +36,19 @@ type Progress<'a> = &'a dyn Fn(String);
 
 fn text(e: impl std::fmt::Display) -> String {
     e.to_string()
+}
+
+/// The place in WINE_SOURCES of the one chosen in the settings.
+pub fn wine_source() -> usize {
+    wine::config_dir().join("wine-uwp-fork").exists() as usize
+}
+pub fn set_wine_source(source: usize) -> std::io::Result<()> {
+    let file = wine::config_dir().join("wine-uwp-fork");
+    match source {
+        0 if !file.exists() => Ok(()),
+        0 => fs::remove_file(file),
+        _ => fs::create_dir_all(wine::config_dir()).and_then(|_| fs::write(file, "")),
+    }
 }
 
 fn numbers(version: &str) -> Vec<u32> {
@@ -174,6 +188,34 @@ fn beside(path: &Path, suffix: &str) -> PathBuf {
     name.into()
 }
 
+fn owner(source: usize) -> &'static str {
+    WINE_SOURCES[source].split('/').next().unwrap_or_default()
+}
+
+/// The version built from a commit, in GitHub's list of tags.
+fn tag_of(tags: &Value, commit: &str) -> Option<String> {
+    tags.as_array().into_iter().flatten()
+        .find(|t| commit.len() >= 7 && t["commit"]["sha"].as_str().is_some_and(|s| s.starts_with(commit)))
+        .and_then(|t| t["name"].as_str()).map(str::to_owned)
+}
+
+/// What to say of the version installed (its source and tag, unless it is nobody's), and whether `last` can replace it.
+fn wine_note(installed: Option<(usize, String)>, source: usize, last: &str) -> (String, bool) {
+    let Some((from, installed)) = installed else {
+        return (tr("Development version, left as it is", "Version de développement, laissée telle quelle").into(), false);
+    };
+    if from == source && !newer(last, &installed) {
+        (tr("Up to date", "À jour").into(), false)
+    } else if newer(WINE_UWP_MIN, last) {
+        (trf!("{last} lacks the Gears 4 full screen fix: Carmine waits for the next one", "{last} n'a pas le correctif plein écran de Gears 4 : Carmine attend la suivante"), false)
+    } else if from != source {
+        // the other source's version goes, even for an older one
+        (trf!("{last} from {} will replace it", "{last} de {} la remplacera", owner(source)), true)
+    } else {
+        (trf!("{last} available", "{last} disponible"), true)
+    }
+}
+
 fn check_wine() -> (String, Result<(String, bool)>) {
     if !wine::ready() {
         return (tr("Missing", "Absent").into(), Ok((tr("Needed to download and play", "Nécessaire pour télécharger et jouer").into(), true)));
@@ -182,34 +224,41 @@ fn check_wine() -> (String, Result<(String, bool)>) {
         Ok(v) => v.trim().to_owned(),
         Err(e) => return (tr("Missing", "Absent").into(), Err(e)),
     };
-    let tag = github(&format!("{WINE_UWP}/tags?per_page=100")).map(|tags| {
-        tags.as_array().into_iter().flatten()
-            .find(|t| commit.len() >= 7 && t["commit"]["sha"].as_str().is_some_and(|s| s.starts_with(&commit)))
-            .and_then(|t| t["name"].as_str()).map(str::to_owned)
-    });
-    let installed = tag.as_ref().ok().cloned().flatten();
-    let shown = installed.clone().unwrap_or(commit);
-    (shown, tag.and_then(|_| {
-        let last = latest(WINE_UWP, ARCHIVE)?.tag;
-        let Some(installed) = installed else { return Ok((tr("Development version, left as it is", "Version de développement, laissée telle quelle").into(), false)) };
-        Ok(if !newer(&last, &installed) {
-            (tr("Up to date", "À jour").into(), false)
-        } else if newer(WINE_UWP_MIN, &last) {
-            (trf!("{last} lacks the Gears 4 full screen fix: Carmine waits for the next one", "{last} n'a pas le correctif plein écran de Gears 4 : Carmine attend la suivante"), false)
-        } else {
-            (trf!("{last} available", "{last} disponible"), true)
-        })
-    }))
+    let source = wine_source();
+    let find = || -> Result<Option<(usize, String)>> {
+        for at in [source, 1 - source] {
+            if let Some(tag) = tag_of(&github(&format!("{}/tags?per_page=100", WINE_SOURCES[at]))?, &commit) {
+                return Ok(Some((at, tag)));
+            }
+        }
+        Ok(None)
+    };
+    let installed = match find() {
+        Ok(i) => i,
+        Err(e) => return (commit, Err(e)),
+    };
+    let shown = installed.as_ref().map_or(commit, |(at, tag)| format!("{tag} ({})", owner(*at)));
+    (shown, latest(WINE_SOURCES[source], ARCHIVE).map(|last| wine_note(installed, source, &last.tag)))
 }
 
 /// Gears of War 4's voice chat gives up after 1 s on a lookup that takes a little longer here, and crashes: allow 15 s.
 /// Only where the code is recognised without doubt.
 fn patch_combase(dll: &mut [u8]) -> bool {
     const CODE: [u8; 11] = [0x48, 0x8b, 0x4d, 0x08, 0xba, 0xe8, 0x03, 0x00, 0x00, 0xff, 0x15];
+    const FIXED: [u8; 11] = [0x48, 0x8b, 0x4d, 0x08, 0xba, 0x98, 0x3a, 0x00, 0x00, 0xff, 0x15];
+    if dll.windows(FIXED.len()).any(|w| w == FIXED) {
+        return true;
+    }
     let found: Vec<usize> = dll.windows(CODE.len()).enumerate().filter(|(_, w)| *w == CODE).map(|(i, _)| i).collect();
     let [at] = found[..] else { return false };
     dll[at + 5..at + 9].copy_from_slice(&15000u32.to_le_bytes());
     true
+}
+
+/// Whether this winexboxauth.dll reads libraries of more than 100 items by itself.
+fn reads_every_page(dll: &[u8]) -> bool {
+    const REQUEST: &[u8] = b"%s%s%s\"maxPageSize\":100,\"market\":\"US\",%s%s%s\"validityType\":\"Valid\"";
+    dll.windows(REQUEST.len()).any(|w| w == REQUEST)
 }
 
 fn wine_works() -> bool {
@@ -235,12 +284,13 @@ fn remove(dir: &Path) -> Result<()> {
 }
 
 fn update_wine(progress: Progress) -> Result<String> {
-    let release = latest(WINE_UWP, ARCHIVE)?;
+    let repo = WINE_SOURCES[wine_source()];
+    let release = latest(repo, ARCHIVE)?;
     if newer(WINE_UWP_MIN, &release.tag) {
         return Err(tr("this version lacks the full screen fix", "cette version n'a pas le correctif plein écran").into());
     }
     let archive = beside(&root()?, ".tar.xz.part");
-    download(&release, WINE_UWP, ARCHIVE, &archive, progress)?;
+    download(&release, repo, ARCHIVE, &archive, progress)?;
     let result = install_wine(&archive, progress);
     let _ = fs::remove_file(archive);
     let mut done = trf!("{} installed", "{} installé", release.tag);
@@ -273,11 +323,12 @@ fn unpack_wine(archive: &Path, to: &Path) -> Result<bool> {
 
 /// The program alone, where there is none.
 pub fn install_program(progress: Progress) -> Result<()> {
+    let repo = WINE_SOURCES[wine_source()];
     let program = wine::program();
     let root = program.parent().and_then(Path::parent).ok_or(tr("unexpected location", "emplacement inattendu"))?;
     fs::create_dir_all(root.parent().unwrap_or(root)).map_err(text)?;
     let (archive, unpacked) = (beside(root, ".tar.xz.part"), beside(root, ".new"));
-    download(&latest(WINE_UWP, ARCHIVE)?, WINE_UWP, ARCHIVE, &archive, progress)?;
+    download(&latest(repo, ARCHIVE)?, repo, ARCHIVE, &archive, progress)?;
     progress(tr("Unpacking…", "Décompression…").into());
     // an empty folder may be there, anything else stays
     let done = unpack_wine(&archive, &unpacked).and_then(|_| fs::rename(unpacked.join("wine-uwp"), root).map_err(text));
@@ -296,9 +347,9 @@ fn install_wine(archive: &Path, progress: Progress) -> Result<bool> {
     let prepare = || -> Result<(bool, bool)> {
         let fixed = unpack_wine(archive, &unpacked)?;
         let new = unpacked.join("wine-uwp");
-        // a build that reads libraries of more than 100 items, if one was put here
+        // the build here may read libraries of more than 100 items when the new one doesn't
         let (old, auth) = (root.join(DLLS).join("winexboxauth.dll"), new.join(DLLS).join("winexboxauth.dll"));
-        let kept = beside(&old, ".orig").is_file();
+        let kept = fs::read(&old).is_ok_and(|dll| reads_every_page(&dll)) && !reads_every_page(&fs::read(&auth).map_err(text)?);
         if kept {
             fs::copy(&auth, beside(&auth, ".orig")).and_then(|_| fs::copy(&old, &auth)).map_err(text)?;
         }
@@ -350,18 +401,28 @@ fn check_directx() -> (String, Result<(String, bool)>) {
         return (tr("Missing", "Absent").into(), Ok((tr("Needed for Gears of War 4", "À installer pour Gears of War 4").into(), true)));
     };
     let stale = wine::directx_stale();
-    if dxvk.to_string_lossy().contains("Proton - Experimental") {
-        let note = if stale { tr("New version received by Steam, to be copied into the game", "Nouvelle version reçue par Steam, à copier dans le jeu") } else { tr("Up to date, kept so by Steam", "À jour, suivi par Steam") };
-        return ("Proton Experimental".into(), Ok((note.into(), stale)));
-    }
-    let name = |p: &Path| p.ancestors().nth(2).and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let (dxvk, vkd3d) = (name(&dxvk), name(&vkd3d));
-    // the versions this wine-uwp was tested with
+    // each library is Steam's, or one of the versions this wine-uwp was tested with
     let script = root().and_then(|r| fs::read_to_string(r.join(D3D_SCRIPT)).map_err(text)).unwrap_or_default();
     let wanted = |key: &str| script.lines().find_map(|l| l.strip_prefix(key)).unwrap_or_default().to_owned();
-    let current = dxvk == format!("dxvk-{}", wanted("DXVK_VERSION=")) && vkd3d == format!("vkd3d-proton-{}", wanted("VKD3D_VERSION="));
-    let note = if current && !stale { tr("Up to date", "À jour") } else { tr("New version available", "Nouvelle version disponible") };
-    (format!("{dxvk}, {vkd3d}"), Ok((note.into(), !current || stale)))
+    let by_steam = |p: &Path| p.to_string_lossy().contains("Proton - Experimental");
+    let name = |p: &Path| p.ancestors().nth(2).and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let current = (by_steam(&dxvk) || name(&dxvk) == format!("dxvk-{}", wanted("DXVK_VERSION=")))
+        && (by_steam(&vkd3d) || name(&vkd3d) == format!("vkd3d-proton-{}", wanted("VKD3D_VERSION=")));
+    let shown = match (by_steam(&dxvk), by_steam(&vkd3d)) {
+        (true, true) => "Proton Experimental".into(),
+        (true, false) => format!("Proton Experimental, {}", name(&vkd3d)),
+        (false, true) => format!("{}, Proton Experimental", name(&dxvk)),
+        (false, false) => format!("{}, {}", name(&dxvk), name(&vkd3d)),
+    };
+    let steam = by_steam(&dxvk) || by_steam(&vkd3d);
+    let note = match (current, stale) {
+        (false, _) => tr("New version available", "Nouvelle version disponible"),
+        (true, true) if steam => tr("New version received by Steam, to be copied into the game", "Nouvelle version reçue par Steam, à copier dans le jeu"),
+        (true, true) => tr("New version available", "Nouvelle version disponible"),
+        (true, false) if steam => tr("Up to date, kept so by Steam", "À jour, suivi par Steam"),
+        (true, false) => tr("Up to date", "À jour"),
+    };
+    (shown, Ok((note.into(), !current || stale)))
 }
 
 const D3D_SCRIPT: &str = "share/wine-uwp/packaging/install-d3d-runtime.sh";
@@ -391,8 +452,25 @@ mod tests {
         let mut once = [&[1, 2][..], &code, &[3]].concat();
         assert!(patch_combase(&mut once));
         assert_eq!(once[7..11], [0x98, 0x3a, 0, 0]);
-        assert!(!patch_combase(&mut once));
+        // as the fork builds it: nothing to change
+        let fixed = once.clone();
+        assert!(patch_combase(&mut once) && once == fixed);
         assert!(!patch_combase(&mut [code, code].concat()));
+    }
+
+    #[test]
+    fn wine_uwp_from_either_source() {
+        let tags = serde_json::json!([{ "name": "v2026.12.25", "commit": { "sha": "071f9ed0123456789" } }]);
+        assert_eq!(tag_of(&tags, "071f9ed").as_deref(), Some("v2026.12.25"));
+        assert_eq!((tag_of(&tags, "cf636af"), tag_of(&tags, "")), (None, None));
+        let offered = |installed: Option<(usize, &str)>, source, last| wine_note(installed.map(|(at, t)| (at, t.into())), source, last).1;
+        assert!(!offered(Some((0, "v2026.12.23.1")), 0, "v2026.12.23.1"));
+        assert!(offered(Some((0, "v2026.12.23.1")), 0, "v2026.12.24"));
+        assert!(offered(Some((0, "v2026.12.23.1")), 1, "v2026.12.25"));
+        // back to the original, though it is older; never to one without the full screen fix, nor over a development version
+        assert!(offered(Some((1, "v2026.12.25")), 0, "v2026.12.23.1"));
+        assert!(!offered(Some((1, "v2026.12.25")), 0, "v2026.12.23"));
+        assert!(!offered(None, 1, "v2026.12.25"));
     }
 
     /// Needs WINE_UWP, WINE_UWP_DATA and XDG_CACHE_HOME on scratch copies, and CARMINE_ARCHIVE.

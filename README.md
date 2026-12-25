@@ -16,7 +16,7 @@
 - **Downloads**: one at a time, from a waiting list you can reorder, with pause and resume.
 - **Store**: lists, search, prices and deals. Purchases open in your browser.
 - **Setup and updates**: installs wine-uwp for you, and keeps it up to date. The settings let you choose between the
-  original [designgears/wine-uwp](https://github.com/designgears/wine-uwp) and [a fork](https://github.com/oO0Loulou0Oo/wine-uwp) where more games work.
+  original [designgears/wine-uwp](https://github.com/designgears/wine-uwp) and [Carmine's version](https://github.com/oO0Loulou0Oo/wine-uwp) where more games work.
 - In English and French.
 
 | A game | The Store |

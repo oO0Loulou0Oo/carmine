@@ -556,8 +556,8 @@ export component MainWindow inherits Window {
                         }
                         Section {
                             title: (Lang.fr ? "Mises à jour" : "Updates");
-                            HorizontalLayout { alignment: start; Choice { label: (Lang.fr ? "Source de wine-uwp" : "wine-uwp source"); options: ["designgears", "oO0Loulou0Oo"]; current: root.wine-source; changed-from-default: false; enabled: !root.checking; chosen(i) => { root.choose-wine-source(i); } } }
-                            Text { wrap: word-wrap; color: Theme.muted; font-size: 13px; text: (Lang.fr ? "designgears est le projet d'origine. oO0Loulou0Oo est une version modifiée où plus de jeux fonctionnent, comme Forza Motorsport 6: Apex." : "designgears is the original project. oO0Loulou0Oo is a modified version where more games work, such as Forza Motorsport 6: Apex."); }
+                            HorizontalLayout { alignment: start; Choice { label: (Lang.fr ? "Source de wine-uwp" : "wine-uwp source"); options: ["Original (designgears)", "Carmine (oO0Loulou0Oo)"]; current: root.wine-source; changed-from-default: false; enabled: !root.checking; chosen(i) => { root.choose-wine-source(i); } } }
+                            Text { wrap: word-wrap; color: Theme.muted; font-size: 13px; text: (Lang.fr ? "Original est le projet de départ. Carmine en est une version modifiée où plus de jeux fonctionnent, comme Forza Motorsport 6: Apex." : "Original is the project it all comes from. Carmine is a modified version of it where more games work, such as Forza Motorsport 6: Apex."); }
                             for u[i] in root.updates: Rectangle {
                                 height: 66px;
                                 background: Theme.card;

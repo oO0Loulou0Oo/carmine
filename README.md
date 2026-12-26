@@ -46,12 +46,18 @@ on one PC (CachyOS, NVIDIA):
 |---|---|
 | Gears of War 4 | Benchmark and campaign work, in full screen |
 | Forza Motorsport 6: Apex | Races start and drive, in full screen too, but only with the fork of wine-uwp (Settings > wine-uwp source), and vkd3d-proton 3.0.1 (newer versions can freeze it at startup on NVIDIA). With the original: "unsupported graphics card" |
+| Halo Wars 2 | Only with the fork: campaign, skirmish, saves and full screen work, about 97 fps at 1920x1200 Ultra on an RTX 4060 Laptop. Its online services do not connect: no multiplayer or challenges. Needs v2026.12.26 or later |
+| ReCore | Only with the fork: playable with mouse and keyboard, and the save is kept. Click in the window once before pressing Return on the title screen |
 | Phantom Dust | Opens, signs in and reaches profile creation; matches not tried. Play in a window: full screen is broken |
 | Phantom Dust with [Rebirth](https://github.com/SnowRyze/Phantom-Dust-Rebirth) | Same, and connects to Rebirth's online service; full screen works. Rebirth is installed separately |
-| Microsoft Solitaire Collection | Opens; no cloud saves |
-| Microsoft Mahjong | Playable |
-| Candy Crush Saga | Only with the fork: reaches its map of levels |
+| Microsoft Solitaire Collection | Playable, best with the fork: with the original it can close when a game is opened. No cloud saves (choose Cancel in its sync error) |
+| Microsoft Mahjong | Playable as a guest; no cloud saves |
+| Candy Crush Saga | Only with the fork: levels start and play |
 | Secrets of the Vatican | Plays up to its first puzzle; fills the screen only with the fork. Not tried further |
+| Four in a Row Connect+ | Only with the fork: playable |
+| PACNINJA MAN & GHOSTS | Only with the fork: playable with the keyboard |
+| Rabbit of Destiny (web app) | Only with the fork: playable, about 50 fps |
+| Alien Shooter W (web app) | Only with the fork: reaches its first level, about 30 fps |
 
 Tried another one? [Tell us how it went](../../issues/new?template=game.yml), good or bad.
 

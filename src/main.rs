@@ -17,7 +17,7 @@ use std::process::{Child, Stdio};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use store::{Next, Product, Support};
 
 slint::include_modules!();
@@ -40,6 +40,8 @@ enum Event {
     Updated(Result<String, String>),
     Iso(Result<Option<PathBuf>, String>),
     Cover(String, PathBuf),
+    /// an installed game's stage, and the space it takes
+    Measured(String, u64),
     Line(u64, String),
     DownloadEnded(u64),
     SignInLine(String),
@@ -105,6 +107,8 @@ struct State {
     filter: String,
     query: String,
     installed: Vec<wine::Installed>,
+    /// by stage: the directory's date when it was measured, and its size once known
+    sizes: HashMap<String, (Option<SystemTime>, Option<u64>)>,
     partial: HashSet<String>,
     running: HashSet<String>,
     starting: HashMap<String, Instant>,
@@ -600,11 +604,43 @@ impl State {
 
     fn scan(&mut self) {
         self.installed = wine::installed();
+        self.measure();
         self.partial = wine::partial().into_iter().map(|(f, _)| f).collect();
         self.running = self.installed.iter().filter(|a| wine::running(&a.stage)).map(|a| a.stage.clone()).collect();
         self.games.retain_mut(|c| matches!(c.try_wait(), Ok(None)));
         let running = &self.running;
         self.starting.retain(|stage, since| !running.contains(stage) && since.elapsed() < Duration::from_secs(15));
+    }
+
+    /// Measures the installed games that are new or were replaced. Not here: a big game has many files.
+    fn measure(&mut self) {
+        let todo: Vec<String> = self.installed.iter().filter(|a| self.sizes.get(&a.stage).is_none_or(|(changed, _)| *changed != a.changed)).map(|a| a.stage.clone()).collect();
+        if todo.is_empty() {
+            return;
+        }
+        for app in self.installed.iter().filter(|a| todo.contains(&a.stage)) {
+            self.sizes.insert(app.stage.clone(), (app.changed, None));
+        }
+        let tx = self.tx.clone();
+        std::thread::spawn(move || for stage in todo {
+            let size = wine::size_on_disk(&stage);
+            let _ = tx.send(Event::Measured(stage, size));
+        });
+    }
+
+    /// What an installed game takes on the disk, what another one is to download. 0 when unknown.
+    fn size_of(&self, p: &Product) -> u64 {
+        match self.app(p) {
+            Some(app) => self.sizes.get(&app.stage).and_then(|(_, size)| *size).unwrap_or(0),
+            None => p.size,
+        }
+    }
+
+    /// The status, with the size of the games of the library.
+    fn status_and_size(&self, p: &Product) -> String {
+        let (status, size) = (self.status_of(p), self.size_of(p));
+        let text = size_text(size);
+        if size == 0 || !self.owned(p) || status == text { status } else { format!("{status}  ·  {text}") }
     }
 
     fn status_of(&self, p: &Product) -> String {
@@ -659,7 +695,7 @@ impl State {
     fn library_ids(&self) -> Vec<String> {
         let mut shown: Vec<&Product> = self.products.iter().filter(|p| self.shown(p)).collect();
         match self.filters.sort {
-            1 => shown.sort_by_key(|p| std::cmp::Reverse(p.size)),
+            1 => shown.sort_by_key(|p| std::cmp::Reverse(self.size_of(p))),
             2 => shown.sort_by_key(|p| self.app(p).is_none()),
             _ => {}
         }
@@ -753,7 +789,7 @@ impl State {
             let cover = self.covers.get(&p.id);
             Card {
                 title: p.title.as_str().into(),
-                status: self.status_of(p).into(),
+                status: self.status_and_size(p).into(),
                 cover: cover.cloned().unwrap_or_default(),
                 has_cover: cover.is_some(),
                 installed: self.app(p).is_some(),
@@ -827,7 +863,7 @@ impl State {
             title: p.title.as_str().into(),
             publisher: p.publisher.as_str().into(),
             description: p.description.as_str().into(),
-            info: self.status_of(p).into(),
+            info: self.status_and_size(p).into(),
             note: note.into(),
             cover: cover.cloned().unwrap_or_default(),
             has_cover: cover.is_some(),
@@ -1192,6 +1228,11 @@ impl State {
                 self.shop.awaited = None;
                 ui.set_status(tr("The browser does not open.", "Le navigateur ne s'ouvre pas.").into());
             }
+            Event::Measured(stage, size) => {
+                if let Some(known) = self.sizes.get_mut(&stage) {
+                    known.1 = Some(size);
+                }
+            }
             Event::Cover(id, file) => match Image::load_from_path(&file) {
                 Ok(image) => { self.covers.insert(id, image); }
                 Err(_) => { let _ = std::fs::remove_file(file); }
@@ -1262,7 +1303,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.global::<Lang>().set_fr(lang::french());
     ui.set_wine_source(update::wine_source() as i32);
     let state = Rc::new(RefCell::new(State {
-        ui: ui.as_weak(), tx, products: wine::load_library(), covers: HashMap::new(), wanted_covers: HashSet::new(), visible: Vec::new(),
+        ui: ui.as_weak(), tx, products: wine::load_library(), covers: HashMap::new(), sizes: HashMap::new(), wanted_covers: HashSet::new(), visible: Vec::new(),
         cards, selected: None, filter: "library".into(), query: String::new(), installed: Vec::new(), partial: HashSet::new(),
         running: HashSet::new(), starting: HashMap::new(), games: Vec::new(), queue: VecDeque::new(), active: None, serial: 0,
         errors: HashMap::new(), stopping: false, uninstalling: HashSet::new(),

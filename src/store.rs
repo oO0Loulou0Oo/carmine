@@ -162,7 +162,7 @@ fn price(p: &Value) -> Option<Price> {
 
 pub fn product(p: &Value) -> Option<Product> {
     let local = &p["LocalizedProperties"][0];
-    let (mut uwp, mut gdk, mut size, mut family) = (false, false, 0, text(&p["Properties"]["PackageFamilyName"]));
+    let (mut uwp, mut gdk, mut size, mut gdk_size, mut family) = (false, false, 0, 0, text(&p["Properties"]["PackageFamilyName"]));
     for row in p["DisplaySkuAvailabilities"].as_array().into_iter().flatten() {
         let sku = &row["Sku"];
         if sku["SkuType"] == "trial" {
@@ -181,7 +181,10 @@ pub fn product(p: &Value) -> Option<Product> {
                 continue;
             }
             match pkg["PackageFormat"].as_str().unwrap_or_default().to_ascii_lowercase().as_str() {
-                "msixvc" => gdk = true,
+                "msixvc" => {
+                    gdk = true;
+                    gdk_size = gdk_size.max(pkg["MaxDownloadSizeInBytes"].as_u64().unwrap_or(0));
+                }
                 "appx" | "appxbundle" | "eappx" | "eappxbundle" | "msix" | "msixbundle" | "emsix" | "emsixbundle" => {
                     uwp = true;
                     size = size.max(pkg["MaxDownloadSizeInBytes"].as_u64().unwrap_or(0));
@@ -200,7 +203,7 @@ pub fn product(p: &Value) -> Option<Product> {
         description: Some(text(&local["ShortDescription"])).filter(|t| !t.is_empty()).unwrap_or_else(|| text(&local["ProductDescription"])),
         game: p["ProductType"] == "Game",
         family,
-        size,
+        size: if uwp { size } else { gdk_size },
         support: if uwp { Support::Uwp } else if gdk { Support::Other } else { Support::None },
         art: art(&local["Images"]),
         genre: text(&p["Properties"]["Category"]),
@@ -399,6 +402,8 @@ mod tests {
         let of = |f, pf, a| product(&entry(json!([package(f, pf, a, 1)]))).unwrap().support;
         assert_eq!(of("MSIXVC", "Windows.Desktop", "x64"), Support::Other);
         assert_eq!(of("EAppxBundle", "Windows.Xbox", "x64"), Support::None);
+        let size = |other| product(&entry(json!([package("MSIXVC", "Windows.Desktop", "x64", 9), package(other, "Windows.Desktop", "x64", 5)]))).unwrap().size;
+        assert_eq!((size("EAppx"), size("XVC")), (5, 9));
         assert_eq!(of("Appx", "Windows.Universal", "arm"), Support::None);
     }
 

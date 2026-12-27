@@ -6,6 +6,7 @@ use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::SystemTime;
 
 const HELPER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/helper.exe"));
 const NVIDIA_ICD: &str = "/usr/share/vulkan/icd.d/nvidia_icd.json";
@@ -40,6 +41,24 @@ pub struct Installed {
     pub stage: String,
     pub family: String,
     pub title: String,
+    /// when its directory last changed: another install makes another one
+    pub changed: Option<SystemTime>,
+}
+
+/// The space a game's files take, without following links.
+pub fn size_on_disk(stage: &str) -> u64 {
+    let mut dirs = vec![data_dir().join("stage").join(stage)];
+    let mut size = 0;
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            match entry.metadata() {
+                Ok(m) if m.is_dir() => dirs.push(entry.path()),
+                Ok(m) if m.is_file() => size += m.len(),
+                _ => {}
+            }
+        }
+    }
+    size
 }
 
 fn identity(text: &str, key: &str) -> String {
@@ -61,6 +80,7 @@ pub fn installed() -> Vec<Installed> {
             apps.push(Installed {
                 family: identity(&text, "WINE_UWP_PACKAGE_FAMILY_NAME"),
                 title: Some(identity(&text, "WINE_UWP_WINDOW_TITLE")).filter(|t| !t.is_empty()).unwrap_or_else(|| stage.clone()),
+                changed: entry.metadata().and_then(|m| m.modified()).ok(),
                 stage,
             });
         }

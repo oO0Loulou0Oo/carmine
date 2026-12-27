@@ -47,6 +47,8 @@ on one PC (CachyOS, NVIDIA):
 | Gears of War 4 | Benchmark and campaign work, in full screen |
 | Forza Motorsport 6: Apex | Races start and drive, in full screen too, but only with the fork of wine-uwp (Settings > wine-uwp source), and vkd3d-proton 3.0.1 (newer versions can freeze it at startup on NVIDIA). With the original: "unsupported graphics card" |
 | Halo Wars 2 | Only with the fork: campaign, skirmish, saves and full screen work, about 97 fps at 1920x1200 Ultra on an RTX 4060 Laptop. Its online services do not connect: no multiplayer or challenges. Needs v2026.12.26 or later |
+| Crackdown 3: Campaign | Only with the fork: starts and plays (new agent, first room, saves, sound, full screen), about 136 fps there at 1920x1200 on an RTX 4060 Laptop once the game's own 30 fps limit is raised. The rest of the campaign is untested. Needs v2026.12.26.1 or later |
+| Crackdown 3: Wrecking Zone | Reaches its title only, even with the fork; it is online only |
 | ReCore | Only with the fork: playable with mouse and keyboard, and the save is kept. Click in the window once before pressing Return on the title screen |
 | Phantom Dust | Opens, signs in and reaches profile creation; matches not tried. Play in a window: full screen is broken |
 | Phantom Dust with [Rebirth](https://github.com/SnowRyze/Phantom-Dust-Rebirth) | Same, and connects to Rebirth's online service; full screen works. Rebirth is installed separately |

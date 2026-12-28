@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 
 const CARMINE: &str = "oO0Loulou0Oo/carmine";
 /// Where wine-uwp can come from: the original project, or the fork with more of its games working.
-const WINE_SOURCES: [&str; 2] = ["designgears/wine-uwp", "oO0Loulou0Oo/wine-uwp"];
+const WINE_SOURCES: [&str; 2] = ["designgears/wine-uwp", "oO0Loulou0Oo/wine-fenix"];
 /// The first wine-uwp with the full screen fix Gears of War 4 needs.
 const WINE_UWP_MIN: &str = "v2026.12.23.1";
 

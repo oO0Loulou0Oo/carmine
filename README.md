@@ -16,7 +16,7 @@
 - **Downloads**: one at a time, from a waiting list you can reorder, with pause and resume.
 - **Store**: lists, search, prices and deals. Purchases open in your browser.
 - **Setup and updates**: installs wine-uwp for you, and keeps it up to date. The settings let you choose between the
-  original [designgears/wine-uwp](https://github.com/designgears/wine-uwp) and [Carmine's version](https://github.com/oO0Loulou0Oo/wine-uwp) where more games work.
+  original [designgears/wine-uwp](https://github.com/designgears/wine-uwp) and [wine-fenix](https://github.com/oO0Loulou0Oo/wine-fenix), its fork, where more games work.
 - In English and French.
 
 | A game | The Store |
@@ -45,6 +45,7 @@ on one PC (CachyOS, NVIDIA):
 | Game | State |
 |---|---|
 | Gears of War 4 | Benchmark and campaign work, in full screen |
+| Gears of War: Ultimate Edition | Only with the fork, v2026.12.29 or later: the campaign starts and plays (first level, shooting, saves, full screen from its Video options). Its online services do not connect: no multiplayer |
 | Forza Motorsport 6: Apex | Races start and drive, in full screen too, but only with the fork of wine-uwp (Settings > wine-uwp source), and vkd3d-proton 3.0.1 (newer versions can freeze it at startup on NVIDIA). With the original: "unsupported graphics card" |
 | Halo Wars 2 | Only with the fork: campaign, skirmish, saves and full screen work, about 97 fps at 1920x1200 Ultra on an RTX 4060 Laptop. Its online services do not connect: no multiplayer or challenges. Needs v2026.12.26 or later |
 | Crackdown 3: Campaign | Only with the fork: starts and plays (new agent, first room, saves, sound, full screen), about 136 fps there at 1920x1200 on an RTX 4060 Laptop once the game's own 30 fps limit is raised. Shooting, fights and the open city (Keys to the City) work too. Coming back after a death there did not work in the one test made; driving and the rest of the campaign are untested. Needs v2026.12.26.1 or later |

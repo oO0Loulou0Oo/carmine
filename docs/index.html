@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Carmine: which games work</title>
+<meta name="description" content="How well Microsoft Store UWP games run on Linux with Carmine and wine-uwp, game by game.">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="icon.svg">
+<style>
+:root{color-scheme:dark;--bg:#14060a;--panel:#210a10;--line:#54202a;--ink:#fff;--muted:#d0b1b6;--red:#c8102e;
+--playable:#6fd694;--partial:#ffc65c;--menus:#8fc1ff;--broken:#ff8f8f}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Segoe UI",system-ui,"Noto Sans",sans-serif}
+.wrap{max-width:1040px;margin:auto;padding-inline:max(16px,4vw)}
+a{color:#ffb3bd}a:hover{color:#fff}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+header{background:linear-gradient(180deg,#c8102e,#8a0a20)}
+header .wrap{padding-block:20px 36px}
+nav{display:flex;flex-wrap:wrap;align-items:center;gap:8px 24px}
+nav a{color:#fff;text-decoration:none}nav a:hover{text-decoration:underline}
+.brand{display:flex;align-items:center;gap:12px;font-weight:700;font-size:18px;margin-right:auto}
+.brand img{border:1px solid #ffffff60}
+h1{font-size:clamp(30px,5vw,48px);line-height:1.1;margin:36px 0 12px;text-wrap:balance}
+header p{margin:0;max-width:62ch}
+.tools{display:flex;flex-wrap:wrap;gap:12px;padding-block:24px 12px;align-items:end}
+.tools label{display:grid;gap:4px;font-size:14px;color:var(--muted)}
+.tools .search{flex:1 1 220px}
+input,select{font:inherit;color:#fff;background:var(--panel);border:1px solid #8b4653;border-radius:0;padding:9px 12px;width:100%;height:44px}
+#count{margin:0 0 12px;color:var(--muted)}
+details{background:var(--panel);border:1px solid var(--line);margin-bottom:8px}
+summary{display:grid;grid-template-columns:150px 1fr 20px;gap:4px 20px;align-items:center;padding:14px 18px;cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:hover{background:#30111a}
+summary::after{content:"+";font-size:22px;line-height:1;color:var(--muted);text-align:center}
+details[open] summary::after{content:"\2212"}
+summary h2{font-size:18px;line-height:1.3;margin:0}
+summary p{margin:0;color:var(--muted)}
+.badge{color:var(--c);font-weight:700;display:flex;align-items:center;gap:9px}
+.badge::before{content:"";flex:none;width:11px;height:11px;background:var(--c)}
+.playable{--c:var(--playable)}.partial{--c:var(--partial)}.menus{--c:var(--menus)}.broken{--c:var(--broken)}
+.body{border-top:1px solid var(--line);padding:18px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:18px 32px}
+.body h3{font-size:15px;margin:0 0 4px}
+.body ul,.body p{margin:0}.body ul{padding-left:18px}
+.foot{grid-column:1/-1;color:var(--muted);font-size:14px}
+.legend{display:grid;grid-template-columns:max-content 1fr;gap:8px 24px;margin:0}
+.legend dd{margin:0;color:var(--muted)}
+section{padding-block:28px 0}section h2{font-size:22px;margin:0 0 10px}section>p{max-width:70ch;margin:0 0 10px}
+footer{color:var(--muted);font-size:14px;padding-block:32px}
+@media(max-width:640px){summary{grid-template-columns:1fr 20px}summary .badge{grid-column:1}summary div{grid-column:1}summary::after{grid-column:2;grid-row:1}.legend{grid-template-columns:1fr;gap:2px}.legend dd{margin-bottom:10px}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<nav aria-label="Carmine">
+<a class="brand" href="https://github.com/oO0Loulou0Oo/carmine"><img src="icon.svg" alt="" width="36" height="36">Carmine</a>
+<a href="https://github.com/oO0Loulou0Oo/carmine/releases/latest">Download</a>
+<a href="https://github.com/oO0Loulou0Oo/carmine">Source code</a>
+<a href="https://github.com/oO0Loulou0Oo/carmine/issues/new?template=game.yml">Report a game</a>
+</nav>
+<h1>Which games work</h1>
+<p>Microsoft Store UWP games tried on Linux with <a href="https://github.com/oO0Loulou0Oo/carmine" style="color:#fff">Carmine</a>. Open a game to see what works, what does not and which wine-uwp it needs.</p>
+</div></header>
+<main class="wrap">
+<div class="tools">
+<label class="search">Search<input id="q" type="search" autocomplete="off"></label>
+<label>State<select id="state"><option value="">All</option></select></label>
+<label>wine-uwp source<select id="build"><option value="">Either</option><option value="original">Works with the original</option><option value="fork">Works with wine-fenix</option></select></label>
+</div>
+<p id="count" role="status">Loading the list…</p>
+<div id="list"></div>
+<noscript><p>This list needs JavaScript. The same information is in <a href="games.json">games.json</a>.</p></noscript>
+<section><h2>What the states mean</h2><dl class="legend" id="legend"></dl></section>
+<section><h2>Original or wine-fenix?</h2>
+<p>Carmine runs games through <a href="https://github.com/designgears/wine-uwp">wine-uwp</a>. Its settings let you choose between the original and <a href="https://github.com/oO0Loulou0Oo/wine-fenix">wine-fenix</a>, a fork where more games work.</p></section>
+<section><h2>How this was tested</h2>
+<p>On one PC: CachyOS, NVIDIA RTX 4060 Laptop. No AMD or Intel graphics card has been tried, and most games were played for a short time only. Results may differ on yours.</p>
+<p>Games in the MSIXVC format, which covers most recent PC Game Pass titles, are not UWP apps and are not supported.</p>
+<p>Tried another game, or got a different result? <a href="https://github.com/oO0Loulou0Oo/carmine/issues/new?template=game.yml">Tell us how it went</a>, good or bad.</p></section>
+<footer>Last updated <span id="updated"></span>. Independent project, not affiliated with Microsoft or Xbox. Game names belong to their owners.</footer>
+</main>
+<script>
+const STATES={
+ playable:["Playable","You can play it. Known limits are listed."],
+ partial:["Partly tested","It reaches real gameplay, but something failed or little of it was tried."],
+ menus:["Menus only","It opens, but nobody has confirmed that it plays."],
+ broken:["Does not work","It does not install, or closes before you can play."]};
+const BUILD={yes:"Works",no:"Does not work",untested:"Not tested",reported:"Reported to work"};
+const $=id=>document.getElementById(id);
+// Text only, never HTML: games.json also takes contributions.
+function el(tag,text,cls){const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e}
+function block(title,items){const d=el("div");d.append(el("h3",title));const u=el("ul");for(const i of items)u.append(el("li",i));d.append(u);return d}
+function card(g){
+ const d=el("details"),s=el("summary"),t=el("div"),b=el("div","","body");
+ t.append(el("h2",g.name),el("p",g.summary+(g.original[0]==="no"&&g.fork[0]==="yes"?" Needs wine-fenix.":"")));
+ s.append(el("span",STATES[g.status][0],"badge "+g.status),t);
+ // A game that only opens "runs" with a build; it does not "work".
+ const word=k=>k==="yes"&&g.status!=="playable"?"Runs, as described here":BUILD[k];
+ b.append(block("wine-uwp source",["Original: "+word(g.original[0])+". "+g.original[1]+".","wine-fenix: "+word(g.fork[0])+". "+g.fork[1]+"."]));
+ for(const [k,title] of [["works","What works"],["problems","Problems"],["untested","Not tried"],["tips","Tips"]])if(g[k])b.append(block(title,g[k]));
+ if(g.speed)b.append(block("Speed",[g.speed]));
+ const f=el("p","Last tested: "+g.tested+". ","foot"),url=g.link||(g.id&&"https://apps.microsoft.com/detail/"+g.id);
+ if(url){const a=el("a",g.link?"Project page":"Microsoft Store page");a.href=url;f.append(a)}
+ b.append(f);d.append(s,b);
+ return d}
+fetch("games.json").then(r=>{if(!r.ok)throw Error(r.status);return r.json()}).then(data=>{
+ const order=Object.keys(STATES);
+ const rows=data.games.sort((a,b)=>order.indexOf(a.status)-order.indexOf(b.status)||a.name.localeCompare(b.name)).map(g=>({g,e:card(g)}));
+ $("list").append(...rows.map(r=>r.e));$("updated").textContent=data.updated;
+ for(const k of order){const n=rows.filter(r=>r.g.status===k).length,o=el("option",STATES[k][0]+" ("+n+")");o.value=k;$("state").append(o)}
+ function filter(){
+  const q=$("q").value.trim().toLowerCase(),s=$("state").value,b=$("build").value;let n=0;
+  for(const {g,e} of rows){
+   const ok=g.name.toLowerCase().includes(q)&&(!s||g.status===s)&&(!b||(g.status!=="broken"&&["yes","reported"].includes(g[b][0])));
+   e.hidden=!ok;n+=ok}
+  $("count").textContent=n?n+(n===1?" game":" games"):"No game matches. Try another search or filter."}
+ for(const i of ["q","state","build"])$(i).addEventListener("input",filter);
+ filter();
+}).catch(()=>{$("count").textContent="The list could not be loaded. Reload the page to try again."});
+for(const k in STATES){const t=el("dt");t.append(el("span",STATES[k][0],"badge "+k));$("legend").append(t,el("dd",STATES[k][1]))}
+</script>
+</body>
+</html>

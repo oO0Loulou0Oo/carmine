@@ -4,7 +4,7 @@
 <p align="center">
 <a href="../../releases/latest">Download</a> ·
 <a href="#install">Install</a> ·
-<a href="#games">Games</a> ·
+<a href="https://oo0loulou0oo.github.io/carmine/">Games</a> ·
 <a href="docs/HOW-IT-WORKS.md">How it works</a> ·
 <a href="CONTRIBUTING.md">Contribute</a>
 </p>
@@ -39,28 +39,10 @@ evaluation image (7 GB), unless you already have a Windows 11 x64 ISO.
 
 ## Games
 
-This is a young project: many games will not work, and Microsoft refuses the licence of some. What has been tried so far,
-on one PC (CachyOS, NVIDIA):
+**[See which games work](https://oo0loulou0oo.github.io/carmine/)**: the state of every game tried so far, what works, what does not and which
+wine-uwp it needs.
 
-| Game | State |
-|---|---|
-| Gears of War 4 | Benchmark and campaign work, in full screen |
-| Gears of War: Ultimate Edition | Only with the fork, v2026.12.29 or later: the campaign starts and plays (first level, shooting, saves, full screen from its Video options). Its online services do not connect: no multiplayer |
-| Forza Motorsport 6: Apex | Races start and drive, in full screen too, but only with the fork of wine-uwp (Settings > wine-uwp source), and vkd3d-proton 3.0.1 (newer versions can freeze it at startup on NVIDIA). With the original: "unsupported graphics card" |
-| Halo Wars 2 | Only with the fork: campaign, skirmish, saves and full screen work, about 97 fps at 1920x1200 Ultra on an RTX 4060 Laptop. Its online services do not connect: no multiplayer or challenges. Needs v2026.12.26 or later |
-| Crackdown 3: Campaign | Only with the fork: starts and plays (new agent, first room, saves, sound, full screen), about 136 fps there at 1920x1200 on an RTX 4060 Laptop once the game's own 30 fps limit is raised. Shooting, fights and the open city (Keys to the City) work too. Coming back after a death there did not work in the one test made; driving and the rest of the campaign are untested. Needs v2026.12.26.1 or later |
-| Crackdown 3: Wrecking Zone | Reaches its title only, even with the fork; it is online only |
-| ReCore | Only with the fork: playable with mouse and keyboard, and the save is kept. Click in the window once before pressing Return on the title screen |
-| Phantom Dust | Opens, signs in and reaches profile creation; matches not tried. Play in a window: full screen is broken |
-| Phantom Dust with [Rebirth](https://github.com/SnowRyze/Phantom-Dust-Rebirth) | Same, and connects to Rebirth's online service; full screen works. Rebirth is installed separately |
-| Microsoft Solitaire Collection | Playable, best with the fork: with the original it can close when a game is opened. No cloud saves (choose Cancel in its sync error) |
-| Microsoft Mahjong | Playable as a guest; no cloud saves |
-| Candy Crush Saga | Only with the fork: levels start and play |
-| Secrets of the Vatican | Plays up to its first puzzle; fills the screen only with the fork. Not tried further |
-| Four in a Row Connect+ | Only with the fork: playable |
-| PACNINJA MAN & GHOSTS | Only with the fork: playable with the keyboard |
-| Rabbit of Destiny (web app) | Only with the fork: playable, about 50 fps |
-| Alien Shooter W (web app) | Only with the fork: reaches its first level, about 30 fps |
+This is a young project: many games will not work, and Microsoft refuses the licence of some.
 
 Tried another one? [Tell us how it went](../../issues/new?template=game.yml), good or bad.
 

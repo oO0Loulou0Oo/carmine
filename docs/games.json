@@ -1,0 +1,197 @@
+{
+  "updated": "2026-12-31",
+  "games": [
+    {
+      "name": "Gears of War 4", "id": "9NBLGGH4PBBM", "status": "playable",
+      "summary": "Campaign and benchmark play, in full screen.",
+      "original": ["yes", "v2026.12.23.1 or later"], "fork": ["yes", "Any version"],
+      "works": ["Campaign", "Built-in benchmark", "Full screen (Alt+Enter)"],
+      "problems": [
+        "The first level can take up to 5 minutes to start: the game waits for its online services first. Leave it running.",
+        "Froze on the title screen once in four starts. Restarting the game was enough.",
+        "Dropped to 16 fps once after 45 minutes, with the graphics memory full. Restarting the game brought it back to normal."
+      ],
+      "untested": ["Multiplayer"],
+      "speed": "About 80 to 85 fps at 2560x1440 on an RTX 4060 Laptop held at 35 W",
+      "tested": "2026-12-29, wine-fenix v2026.12.29"
+    },
+    {
+      "name": "Gears of War: Ultimate Edition", "id": "9NBLGGH3SHM5", "status": "playable",
+      "summary": "The campaign starts and plays. No multiplayer.",
+      "original": ["untested", "Support added in v2026.12.30, not tried there yet"], "fork": ["yes", "v2026.12.29 or later"],
+      "works": ["Campaign: first level, moving, aiming, shooting", "Saves", "Full screen, from the game's Video options"],
+      "problems": ["Its online services do not connect: no multiplayer."],
+      "untested": ["The campaign after the first level"],
+      "tested": "2026-12-29, wine-fenix v2026.12.29"
+    },
+    {
+      "name": "Forza Motorsport 6: Apex", "id": "9NBLGGH3SHM7", "status": "playable",
+      "summary": "Races start and drive, in full screen too.",
+      "original": ["untested", "Support added in v2026.12.28, not tried there yet"], "fork": ["yes", "v2026.12.25 or later"],
+      "works": ["Races", "Full screen (Alt+Enter)"],
+      "problems": ["Newer versions of vkd3d-proton than 3.0.1 can freeze it at startup on NVIDIA."],
+      "tips": ["Use vkd3d-proton 3.0.1.", "The frame rate limit is in the game's own options."],
+      "speed": "About 71 fps in a night race on an RTX 4060 Laptop",
+      "tested": "2026-12-26, wine-fenix v2026.12.26"
+    },
+    {
+      "name": "Halo Wars 2", "id": "9NBLGGH5WMKM", "status": "playable",
+      "summary": "Campaign and skirmish play. No multiplayer or challenges.",
+      "original": ["no", "Not supported"], "fork": ["yes", "v2026.12.26 or later"],
+      "works": ["Campaign", "Skirmish", "Saves", "Full screen"],
+      "problems": ["Its online services do not connect: no multiplayer or challenges.", "Closed once in the menus; it did not happen again in 12 starts."],
+      "speed": "About 97 fps at 1920x1200 Ultra on an RTX 4060 Laptop",
+      "tested": "2026-12-26, wine-fenix v2026.12.26"
+    },
+    {
+      "name": "ReCore", "id": "9NBLGGH1Z6FQ", "status": "playable",
+      "summary": "Plays with mouse and keyboard, and keeps its save.",
+      "original": ["no", "Not supported"], "fork": ["yes", "v2026.12.25.1 or later"],
+      "works": ["Gameplay with mouse and keyboard", "Saves"],
+      "tips": ["Click in the window once before pressing Return on the title screen."],
+      "speed": "110 to 140 fps at 1920x1200 Ultra on an RTX 4060 Laptop",
+      "tested": "2026-12-26, wine-fenix v2026.12.26"
+    },
+    {
+      "name": "Crackdown 3: Campaign", "id": "9P1HXTHZ28CB", "status": "partial",
+      "summary": "Starts and plays, but coming back after a death failed in the one test made.",
+      "original": ["no", "Not supported"], "fork": ["yes", "v2026.12.26.1 or later"],
+      "works": ["New agent and first room", "Shooting and fights", "Open city (Keys to the City)", "Saves, sound and full screen"],
+      "problems": ["In Keys to the City, coming back after a death did not work in the one test made.", "The picture stands still for 30 to 45 seconds after the title screen. Wait a minute before closing it."],
+      "untested": ["Driving", "The rest of the campaign"],
+      "tips": ["The game limits itself to 30 fps. Raise the limit in its display options."],
+      "speed": "About 136 fps in the first room at 1920x1200 on an RTX 4060 Laptop, with the limit raised",
+      "tested": "2026-12-29, wine-fenix v2026.12.29"
+    },
+    {
+      "name": "Crackdown 3: Wrecking Zone", "id": "9P1H3KP3JK1Q", "status": "broken",
+      "summary": "Reaches its title screen, then closes. It is online only.",
+      "original": ["no", "Not supported"], "fork": ["no", "Title screen only"],
+      "problems": ["Closes after a key press on the title screen."],
+      "tested": "2026-12-27, wine-fenix v2026.12.26.1"
+    },
+    {
+      "name": "Forza Horizon 3", "status": "partial",
+      "summary": "Reaches driving, according to a wine-uwp contributor. Not tried with Carmine.",
+      "original": ["reported", "Reported on 2026-11-07"], "fork": ["untested", "Not tried"],
+      "works": ["Driving out of the festival", "Pause menu"],
+      "problems": ["A crash when buying the first car was reported. Whether it is fixed is not known."],
+      "untested": ["Loading a save made on Linux"],
+      "tested": "2026-11-07, by a wine-uwp contributor"
+    },
+    {
+      "name": "Phantom Dust", "id": "9PCDNBHR11MR", "status": "menus",
+      "summary": "Opens, signs in and reaches profile creation. No match has been tried.",
+      "original": ["yes", "Same result"], "fork": ["yes", "Same result"],
+      "works": ["Sign-in", "Menus, up to profile creation"],
+      "problems": ["Full screen is broken: play in a window."],
+      "untested": ["Matches"],
+      "tested": "2026-12-24, wine-uwp with the first fork changes"
+    },
+    {
+      "name": "Phantom Dust with Rebirth", "link": "https://github.com/SnowRyze/Phantom-Dust-Rebirth", "status": "menus",
+      "summary": "Reaches its menus and connects to Rebirth's online service. No match has been tried.",
+      "original": ["yes", "Same result"], "fork": ["yes", "Same result"],
+      "works": ["Menus", "Connection to Rebirth's online service", "Full screen"],
+      "untested": ["Matches"],
+      "tips": ["Rebirth is installed separately, on top of the game."],
+      "tested": "2026-12-24, Rebirth Stable 17"
+    },
+    {
+      "name": "Microsoft Solitaire Collection", "id": "9WZDNCRFHWD2", "status": "playable",
+      "summary": "Plays. No cloud saves.",
+      "original": ["yes", "Can close when a game is opened"], "fork": ["yes", "v2026.12.25.2 or later"],
+      "works": ["Menus", "Card games"],
+      "problems": ["No cloud saves."],
+      "tips": ["Choose Cancel in its sync error."],
+      "tested": "2026-12-26, wine-fenix v2026.12.26"
+    },
+    {
+      "name": "Microsoft Mahjong", "id": "9WZDNCRFHWCP", "status": "playable",
+      "summary": "Plays as a guest. No cloud saves.",
+      "original": ["yes", "Any recent version"], "fork": ["yes", "Any version"],
+      "works": ["Games, as a guest"],
+      "problems": ["No cloud saves."],
+      "tested": "2026-12-26, wine-fenix v2026.12.26"
+    },
+    {
+      "name": "Candy Crush Saga", "id": "9NBLGGH18846", "status": "playable",
+      "summary": "Levels start and play.",
+      "original": ["no", "Freezes while loading"], "fork": ["yes", "v2026.12.25.1 or later"],
+      "works": ["Levels"],
+      "tips": ["Its web pages need the WebView2 runtime: wine-uwp webview2 --online"],
+      "tested": "2026-12-26, wine-fenix v2026.12.26"
+    },
+    {
+      "name": "Four in a Row Connect+", "id": "9NJ55209WGN7", "status": "playable",
+      "summary": "Matches start and play.",
+      "original": ["no", "Not supported"], "fork": ["yes", "v2026.12.25.1 or later"],
+      "works": ["Matches", "Typing player names"],
+      "problems": ["Backspace does not erase in the name fields."],
+      "tested": "2026-12-25, wine-fenix v2026.12.25.1"
+    },
+    {
+      "name": "PACNINJA MAN & GHOSTS", "id": "9P9DNZ9QTCJS", "status": "playable",
+      "summary": "Plays with the keyboard.",
+      "original": ["no", "Not supported"], "fork": ["yes", "v2026.12.25.1 or later"],
+      "works": ["Gameplay with the keyboard"],
+      "tested": "2026-12-25, wine-fenix v2026.12.25.1"
+    },
+    {
+      "name": "Rabbit of Destiny", "id": "9NLD4RCPH7MH", "status": "playable",
+      "summary": "Plays with mouse and keyboard.",
+      "original": ["no", "Not supported"], "fork": ["yes", "v2026.12.25.1 or later"],
+      "works": ["Gameplay with mouse and keyboard"],
+      "tips": ["It is a web app and needs the WebView2 runtime: wine-uwp webview2 --online"],
+      "speed": "About 50 fps",
+      "tested": "2026-12-25, wine-fenix v2026.12.25.1"
+    },
+    {
+      "name": "Alien Shooter W", "id": "9MVMSB4DHQ29", "status": "partial",
+      "summary": "Reaches its first level. Not tried further.",
+      "original": ["no", "Not supported"], "fork": ["yes", "v2026.12.25.1 or later"],
+      "works": ["Start of the first level"],
+      "problems": ["Microsoft refused its licence on a first try, then gave it later."],
+      "untested": ["Anything after the first level"],
+      "tips": ["It is a web app and needs the WebView2 runtime: wine-uwp webview2 --online"],
+      "speed": "About 30 fps",
+      "tested": "2026-12-25, wine-fenix v2026.12.25.1"
+    },
+    {
+      "name": "Secrets of the Vatican", "id": "9P5S6XSPDRGS", "status": "partial",
+      "summary": "Plays up to its first puzzle. Not tried further.",
+      "original": ["yes", "Does not fill the screen"], "fork": ["yes", "v2026.12.25.1 or later, fills the screen"],
+      "works": ["Start of the game, up to the first puzzle"],
+      "untested": ["Anything after the first puzzle"],
+      "tested": "2026-12-26, wine-fenix v2026.12.26"
+    },
+    {
+      "name": "City Destruction", "id": "9NBLGGH524JF", "status": "menus",
+      "summary": "Shows its first screen, a subscription offer. Not tried further.",
+      "original": ["no", "Not supported"], "fork": ["yes", "v2026.12.25.1 or later"],
+      "untested": ["Gameplay"],
+      "tested": "2026-12-25, wine-fenix v2026.12.25.1"
+    },
+    {
+      "name": "In The Abyss", "id": "9NCLSLG29MV4", "status": "broken",
+      "summary": "Does not install: Microsoft refused its licence.",
+      "original": ["no", "Licence refused"], "fork": ["untested", "Not tried again"],
+      "problems": ["Microsoft refused the licence on the one account tried. Another account or another day may differ."],
+      "tested": "2026-12-23, wine-uwp"
+    },
+    {
+      "name": "Matchstick Puzzle Mastery", "id": "9NPKTFJCJM38", "status": "broken",
+      "summary": "Does not install: Microsoft refused its licence.",
+      "original": ["no", "Licence refused"], "fork": ["untested", "Not tried again"],
+      "problems": ["Microsoft refused the licence on the one account tried. Another account or another day may differ."],
+      "tested": "2026-12-23, wine-uwp"
+    },
+    {
+      "name": "Sky Fury", "id": "9N02RMZPDR6J", "status": "broken",
+      "summary": "Does not install: Microsoft refused its licence.",
+      "original": ["no", "Licence refused"], "fork": ["untested", "Not tried again"],
+      "problems": ["Microsoft refused the licence on the one account tried. Another account or another day may differ."],
+      "tested": "2026-12-23, wine-uwp"
+    }
+  ]
+}
